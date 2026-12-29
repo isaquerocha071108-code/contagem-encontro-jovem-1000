@@ -1,0 +1,3017 @@
+<!DOCTYPE html>
+<html lang="pt-BR" style="--bg-blur-dias: 7px; --bg-dim-dias: 0.42; --bg-blur-crono: 0px; --bg-dim-crono: 0.38;"><head><script data-bard-client-injected="true">
+  document.addEventListener('input', (event) => {
+    if (event.target && (event.target.isContentEditable || event.target.hasAttribute('contenteditable'))) {
+      const clonedDoc = document.cloneNode(true);
+      const injectedScripts = clonedDoc.querySelectorAll('[data-bard-client-injected="true"]');
+      injectedScripts.forEach(el => el.remove());
+      window.parent.postMessage({
+        type: 'inlineEdit',
+        html: '<!DOCTYPE html>\n' + clonedDoc.documentElement.outerHTML
+      }, '*');
+    }
+  });
+</script><script data-bard-client-injected="true">(function(){'use strict';window.addEventListener("message",a=>{a.data&&a.data.type==="SUPPLEMENTAL_DATA_UPDATE"&&window.dispatchEvent(new CustomEvent("supplementaldataupdate",{detail:a.data.data}))});}).call(this);
+</script><script data-bard-client-injected="true">(function() {
+  const SCROLL_KEYS = new Set([
+    'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+    ' ', 'Spacebar', 'PageUp', 'PageDown', 'Home', 'End',
+  ]);
+  const HORIZONTAL_KEYS = new Set(['ArrowLeft', 'ArrowRight']);
+
+  function isTextEntryTarget(target) {
+    if (!target) return false;
+    const tagName = target.tagName;
+    return tagName === 'INPUT' || tagName === 'TEXTAREA' ||
+        tagName === 'SELECT' || target.isContentEditable === true;
+  }
+
+  // An element absorbs the key only if it both overflows on the axis being
+  // scrolled and is configured to scroll on that axis. The cheap dimension
+  // test runs first because getComputedStyle forces a style recalc, and this
+  // runs on every keypress. Each axis is read from its own longhand: the
+  // 'overflow' shorthand serializes as two values when the axes differ, which
+  // is the common 'overflow-x: hidden; overflow-y: auto' pane.
+  function canScroll(node, horizontal) {
+    const overflows = horizontal ? node.scrollWidth > node.clientWidth
+                                 : node.scrollHeight > node.clientHeight;
+    if (!overflows) return false;
+    const style = window.getComputedStyle(node);
+    const overflow = horizontal ? style.overflowX : style.overflowY;
+    return overflow === 'auto' || overflow === 'scroll';
+  }
+
+  // Walks up from the event target so nested scrollers keep their behavior.
+  // <body> is included because pages that pin the root height make it the
+  // scroll container.
+  function hasScrollableAncestor(target, horizontal) {
+    let node = target;
+    while (node && node !== document.documentElement) {
+      if (canScroll(node, horizontal)) return true;
+      node = node.parentElement;
+    }
+    return false;
+  }
+
+  function rootCanScroll(horizontal) {
+    const scroller = document.scrollingElement || document.documentElement;
+    if (!scroller) return false;
+    // Tolerate a pixel of rounding so subpixel layouts do not look scrollable.
+    return horizontal ? scroller.scrollWidth > window.innerWidth + 1
+                      : scroller.scrollHeight > window.innerHeight + 1;
+  }
+
+  window.addEventListener('keydown', function(event) {
+    if (!SCROLL_KEYS.has(event.key)) return;
+    if (event.defaultPrevented) return;
+    // Alt and Meta turn arrows into browser history navigation, and Ctrl is
+    // reserved for shortcuts, so none of them are scroll intent.
+    if (event.altKey || event.metaKey || event.ctrlKey) return;
+
+    const target = event.target;
+    if (isTextEntryTarget(target)) return;
+
+    // Anything that can still absorb the scroll gets to keep it.
+    const horizontal = HORIZONTAL_KEYS.has(event.key);
+    if (rootCanScroll(horizontal)) return;
+    if (hasScrollableAncestor(target, horizontal)) return;
+
+    event.preventDefault();
+  }, {capture: true, passive: false});
+})();</script><script data-bard-client-injected="true">
+let realOriginalGetUserMedia = null;
+if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+  realOriginalGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+}
+
+(function() {
+  if (navigator.mediaDevices && navigator.mediaDevices.__proto__) {
+    try {
+      Object.defineProperty(navigator.mediaDevices.__proto__, 'getUserMedia', {
+        get: function() {
+          return undefined; // Or throw an error
+        },
+        configurable: false
+      });
+    } catch (error) {
+      console.error("Error defining prototype getter:", error);
+    }
+  }
+})();
+
+(function() {
+  const pendingMediaResolvers = {};
+  let nextMediaPromiseId = 0;
+
+  function requestMediaPermissions(constraints) {
+    const mediaPromiseId = nextMediaPromiseId++;
+    const promise = new Promise((resolve, reject) => {
+      pendingMediaResolvers[mediaPromiseId] = (granted) => {
+        delete pendingMediaResolvers[mediaPromiseId];
+        resolve(granted);
+      };
+    });
+
+    window.parent.postMessage({
+      type: 'requestMediaPermission',
+      constraints: constraints,
+      promiseId: mediaPromiseId,
+    }, '*');
+
+    return promise;
+  }
+
+  let originalGetUserMedia = realOriginalGetUserMedia;
+
+  function interceptGetUserMedia() {
+    if (navigator.mediaDevices) {
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+        value: function(constraints) {
+          return requestMediaPermissions(constraints).then((granted) => {
+            if (granted) {
+              if (originalGetUserMedia) {
+                return originalGetUserMedia(constraints);
+              } else {
+                throw new Error("Original getUserMedia not available.");
+              }
+            } else {
+              throw new DOMException('Permission denied', 'NotAllowedError');
+            }
+          });
+        },
+        writable: false,
+        configurable: false
+      });
+    }
+  }
+
+  interceptGetUserMedia();
+
+  const observer = new MutationObserver(function(mutationsList, observer) {
+    for (const mutation of mutationsList) {
+      if (mutation.type === 'reconfigured' && mutation.name === 'getUserMedia' && mutation.object === navigator.mediaDevices) {
+        interceptGetUserMedia();
+      } else if (mutation.type === 'attributes' && mutation.attributeName === 'getUserMedia' && mutation.target === navigator.mediaDevices) {
+        interceptGetUserMedia();
+      } else if (mutation.type === 'childList' && mutation.addedNodes) {
+        mutation.addedNodes.forEach(node => {
+          if (node === navigator.mediaDevices) {
+            interceptGetUserMedia();
+          }
+        });
+      }
+    }
+  });
+
+  function interceptSpeechRecognition() {
+    if (!window.SpeechRecognition && !window.webkitSpeechRecognition) {
+      return;
+    }
+
+    const OriginalSpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    const SpeechRecognitionWrapper = function(...args) {
+      const recognizer = new OriginalSpeechRecognition(...args);
+      const originalStart = recognizer.start.bind(recognizer);
+
+      recognizer.start = function() {
+        requestMediaPermissions({ audio: true }).then(granted => {
+          if (granted) {
+            originalStart();
+          } else {
+            const errorEvent = new SpeechRecognitionErrorEvent('error');
+            errorEvent.error = 'not-allowed'; // This is the standard error for permission denial.
+            recognizer.dispatchEvent(errorEvent);
+          }
+        });
+      };
+
+      return recognizer;
+    };
+
+    SpeechRecognitionWrapper.prototype = OriginalSpeechRecognition.prototype;
+    SpeechRecognitionWrapper.prototype.constructor = SpeechRecognitionWrapper;
+
+    if (window.SpeechRecognition) {
+      window.SpeechRecognition = SpeechRecognitionWrapper;
+    }
+    if (window.webkitSpeechRecognition) {
+      window.webkitSpeechRecognition = SpeechRecognitionWrapper;
+    }
+  }
+
+  interceptSpeechRecognition();
+
+  window.addEventListener('message', function(event) {
+    if (event.data) {
+      if (event.data.type === 'resolveMediaPermission') {
+        const { promiseId, granted } = event.data;
+        if (pendingMediaResolvers[promiseId]) {
+          pendingMediaResolvers[promiseId](granted);
+        }
+      }
+    }
+  });
+
+})();</script><script ws-interception-config="{&quot;parentOrigin&quot;:&quot;https://gemini.google.com&quot;,&quot;proxiedDomains&quot;:[]}" data-bard-client-injected="true">(function(){'use strict';var u=typeof Object.defineProperties=="function"?Object.defineProperty:function(b,d,e){if(b==Array.prototype||b==Object.prototype)return b;b[d]=e.value;return b};function v(b){b=["object"==typeof globalThis&&globalThis,b,"object"==typeof window&&window,"object"==typeof self&&self,"object"==typeof global&&global];for(var d=0;d<b.length;++d){var e=b[d];if(e&&e.Math==Math)return e}throw Error("Cannot find global object");}var w=v(this);
+function y(b,d){if(d)a:{var e=w;b=b.split(".");for(var h=0;h<b.length-1;h++){var k=b[h];if(!(k in e))break a;e=e[k]}b=b[b.length-1];h=e[b];d=d(h);d!=h&&d!=null&&u(e,b,{configurable:!0,writable:!0,value:d})}}function z(b){function d(h){return b.next(h)}function e(h){return b.throw(h)}return new Promise(function(h,k){function m(n){n.done?h(n.value):Promise.resolve(n.value).then(d,e).then(m,k)}m(b.next())})}y("globalThis",function(b){return b||w});/*
+
+ Copyright The Closure Library Authors.
+ SPDX-License-Identifier: Apache-2.0
+*/
+function A(b,d){function e(){}e.prototype=d.prototype;b.i=d.prototype;b.prototype=new e;b.prototype.constructor=b;b.h=function(h,k,m){for(var n=Array(arguments.length-2),p=2;p<arguments.length;p++)n[p-2]=arguments[p];return d.prototype[k].apply(h,n)}};function B(b,d,e="*"){function h(a){if(typeof a==="string")return F.encode(a).buffer;if(a instanceof ArrayBuffer)return a.slice(0);if(ArrayBuffer.isView(a))return a.buffer.slice(a.byteOffset,a.byteOffset+a.byteLength);throw Error("Invalid data type");}function k(a){a=h(a);var f={type:"send",data:new Uint8Array(a)},g;(g=r)==null||g.postMessage(f,[a])}function m(){if(!r)throw Error("Data port not captured yet.");r.onmessage=a=>{if(a.data.type==="message"){a=new MessageEvent("message",{data:G.decode(a.data.data)});
+let f;(f=c.onmessage)==null||f.call(c,a);c.dispatchEvent(a)}}}function n(){if(!t)throw Error("Control port not captured yet.");t.onmessage=a=>{switch(a.data.type){case "open":l=1;var f=new Event("open"),g;(g=c.onopen)==null||g.call(c,f);c.dispatchEvent(f);q.forEach(H=>{k(H)});q=[];break;case "close":g=a.data;l=3;g=new CloseEvent("close",{code:g.code,reason:g.reason,wasClean:g.wasClean});(f=c.onclose)==null||f.call(c,g);c.dispatchEvent(g);break;case "error":l=3;f=new Event("error");let x;(x=c.onerror)==
+null||x.call(c,f);c.dispatchEvent(f)}}}function p(a){return z(function*(){var f=new MessageChannel;t=f.port1;var g=new MessageChannel;r=g.port1;n();m();window.parent.postMessage({type:"websocket_open",portOrdering:["control","data"],url:b,protocols:a||[],connectionId:I},e,[f.port2,g.port2])}())}var c=Reflect.construct(EventTarget,[],new.target);c.CONNECTING=0;c.OPEN=1;c.CLOSING=2;c.CLOSED=3;c.url=b;c.binaryType="arraybuffer";c.protocol="";c.extensions="";var l=0,t=null,r=null,q=[],F=new TextEncoder,
+G=new TextDecoder;c.onopen=null;c.onmessage=null;c.onclose=null;c.onerror=null;Object.defineProperty(c,"readyState",{get:()=>l,enumerable:!0,configurable:!0});Object.defineProperty(c,"bufferedAmount",{get:()=>{var a=0;q.forEach(f=>{a+=typeof f==="string"?f.length:f.byteLength});return a},enumerable:!0,configurable:!0});var I=function(){var a;return((a=globalThis.crypto)==null?0:a.randomUUID)?globalThis.crypto.randomUUID():"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,f=>{var g=Math.random()*
+16|0;return(f==="x"?g:g&3|8).toString(16)})}();c.send=a=>{if(l===1)a instanceof Blob?a.arrayBuffer().then(f=>{k(f)}):k(a);else if(l===0)if(typeof a==="string")q.push(a);else if(a instanceof ArrayBuffer||ArrayBuffer.isView(a))q.push(h(a));else throw Error("Sending Blob is not supported before the connection is open.");else console.debug("WebSocket send called in CLOSING or CLOSED state; ignored.")};c.close=(a=1E3,f="")=>{if(l!==2&&l!==3){l=2;a={type:"close",code:a,reason:f,wasClean:a===1E3};var g;
+(g=t)==null||g.postMessage(a)}};Promise.resolve().then(()=>p(d));return c}A(B,EventTarget);var C=document.currentScript,D=C==null?void 0:C.getAttribute("ws-interception-config");if(!D)throw Error("WebSocket Interceptor: Missing ws-interception-config attribute in the script tag.");var E=JSON.parse(D);if(!E.parentOrigin||typeof E.parentOrigin!=="string")throw Error("WebSocket Interceptor: Invalid parentOrigin in ws-interception-config");
+(function(b){var d=Object.getOwnPropertyDescriptor(window,"WebSocket");if(!d||d.writable||d.configurable)d=Object.assign(function(e,h){try{let k=(new URL(e)).hostname;if(b.proxiedDomains.some(m=>k===m||k.endsWith(`.${m}`)))return new B(e,h,b.parentOrigin)}catch(k){throw window.parent.postMessage({type:"websocket_blocked",url:e,reason:"blocked_invalid_url"},b.parentOrigin),new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");}window.parent.postMessage({type:"websocket_blocked",
+url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");},{CONNECTING:0,OPEN:1,CLOSING:2,CLOSED:3}),Object.defineProperty(window,"WebSocket",{value:d,writable:!1,configurable:!1})})({proxiedDomains:E.proxiedDomains||[],parentOrigin:E.parentOrigin});}).call(this);
+</script><script data-bard-client-injected="true">((function(modelInformation) {
+  const originalFetch = window.fetch;
+  // TODO: b/421908508 - Move these out of the script and match all generative AI model calls.
+  let googleLlmBaseApiUrls = [
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':streamGenerateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predict',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predictLongRunning',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageEditModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageTransformModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predict',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predictLongRunning',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.ttsModelName + ':generateContent',
+  ];
+  modelInformation.deprecatedTextModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+    );
+  });
+  modelInformation.deprecatedImageModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predict',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predictLongRunning',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+  modelInformation.deprecatedGenerateImageModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+  modelInformation.deprecatedImageTransformModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+
+  const pendingFetchResolvers = {};
+  let nextPromiseId = 0;
+
+  function handleStringInput(input, optionsArgument) {
+    const actualUrl = input;
+    const fetchCallArgs = [actualUrl, optionsArgument];
+    const effectiveOptions = optionsArgument || {};
+    const bodyForApiKeyCheck = effectiveOptions.body;
+    const bodyForPostMessage = effectiveOptions.body;
+    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
+  }
+
+  function handleRequestInput(input, optionsArgument) {
+    const actualUrl = input.url;
+    const fetchCallArgs = [input, optionsArgument];
+    const effectiveOptions = { method: input.method, headers: new Headers(input.headers) };
+    let bodyForApiKeyCheck;
+    let bodyForPostMessage;
+
+    if (optionsArgument) {
+      if (optionsArgument.method) effectiveOptions.method = optionsArgument.method;
+      if (optionsArgument.headers) effectiveOptions.headers = new Headers(optionsArgument.headers);
+      if ('body' in optionsArgument) {
+        bodyForApiKeyCheck = optionsArgument.body;
+        bodyForPostMessage = optionsArgument.body;
+      } else {
+        bodyForApiKeyCheck = undefined;
+        bodyForPostMessage = input.body;
+      }
+    } else {
+      bodyForApiKeyCheck = undefined;
+      bodyForPostMessage = input.body;
+    }
+    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
+  }
+
+  window.fetch = function(input, optionsArgument) {
+    let actualUrl;
+    let fetchCallArgs;
+    let effectiveOptions = {};
+    let bodyForApiKeyCheck;
+    let bodyForPostMessage;
+
+    if (typeof input === 'string') {
+      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleStringInput(input, optionsArgument));
+    } else if (input instanceof Request) {
+      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleRequestInput(input, optionsArgument));
+    } else {
+      return originalFetch.apply(window, [input, optionsArgument]);
+    }
+
+    effectiveOptions.method = effectiveOptions.method || 'GET';
+    if (!effectiveOptions.headers) {
+      effectiveOptions.headers = new Headers();
+    }
+
+
+    if (typeof actualUrl === 'string' && googleLlmBaseApiUrls.some((url) => actualUrl.startsWith(url))) {
+      let apiKeyIsNull = true;
+
+      const regex = new RegExp("models/([^:]+)");
+      const modelNameMatch = actualUrl.match(regex);
+      const modelName = modelNameMatch ? modelNameMatch[1] : 'unspecified';
+
+
+      try {
+        const urlObject = new URL(actualUrl);  // Use URL object for robust parsing
+        const apiKeyParam = urlObject.searchParams.get('key');
+        if (apiKeyParam) {
+          apiKeyIsNull = false;
+        }
+      } catch (e) {
+        // Continue checks even if URL parsing fails
+      }
+
+      if (apiKeyIsNull && effectiveOptions.headers) {
+        const h = new Headers(effectiveOptions.headers);
+        const apiKeyHeaderValue = h.get('X-API-Key') || h.get('x-api-key');
+        if (apiKeyHeaderValue) {
+          apiKeyIsNull = false;
+          return originalFetch.apply(window, fetchCallArgs);
+        }
+      }
+
+      if (apiKeyIsNull && effectiveOptions.method && ['POST', 'PUT', 'PATCH'].includes(effectiveOptions.method.toUpperCase()) && typeof bodyForApiKeyCheck === 'string') {
+        try {
+          const bodyData = JSON.parse(bodyForApiKeyCheck);
+          if (bodyData && bodyData.apiKey) {
+            apiKeyIsNull = false;
+            return originalFetch.apply(window, fetchCallArgs);
+          }
+        } catch (e) {
+          // Ignore JSON parsing errors
+        }
+      }
+
+      if(apiKeyIsNull) {
+        const promiseId = nextPromiseId++;
+        const promise = new Promise((resolve) => {
+          pendingFetchResolvers[promiseId] = (resolvedResponse) => {
+            delete pendingFetchResolvers[promiseId];
+            resolve(resolvedResponse);
+          };
+        });
+
+        let serializedBodyForPostMessage;
+        if (typeof bodyForPostMessage === 'string' || bodyForPostMessage == null) {
+            serializedBodyForPostMessage = bodyForPostMessage;
+        } else if (bodyForPostMessage instanceof ReadableStream) {
+            serializedBodyForPostMessage = null;
+        } else {
+            try {
+                serializedBodyForPostMessage = JSON.stringify(bodyForPostMessage);
+            } catch (e) {
+                serializedBodyForPostMessage = null;
+            }
+        }
+
+        const messageOptions = {
+            method: effectiveOptions.method,
+            headers: Object.fromEntries(new Headers(effectiveOptions.headers).entries()),
+            body: serializedBodyForPostMessage
+        };
+
+        window.parent.postMessage({
+          type: 'requestFetch',
+          url: actualUrl,
+          modelName: modelName,
+          options: messageOptions,
+          promiseId: promiseId,
+        }, '*');
+
+        return promise;
+      }
+      return originalFetch.apply(window, fetchCallArgs);
+    }
+    return originalFetch.apply(window, fetchCallArgs);
+  };
+
+  window.addEventListener('message', function(event) {
+    if (event.data && event.data.type === 'resolveFetch') {
+      const { promiseId, response } = event.data;
+      if (pendingFetchResolvers[promiseId]) {
+        try {
+          const reconstructedResponse = new Response(response.body, {
+            status: response.status,
+            statusText: response.statusText,
+            headers: new Headers(response.headers),
+          });
+          pendingFetchResolvers[promiseId](reconstructedResponse);
+        } catch (error) {
+          pendingFetchResolvers[promiseId](new Response(null, { status: 500, statusText: "Interceptor Response Reconstruction Error" }));
+        }
+      }
+    }
+  });
+
+}))({"textModelName":"gemini-3.5-flash-lite","imageModelName":"imagen-4.0-generate-001","imageEditModelName":"gemini-3.1-flash-image","imageTransformModelName":"gemini-3-pro-image","videoModelName":"veo-2.0-generate-001","ttsModelName":"gemini-2.5-flash-preview-tts","deprecatedTextModelNames":["gemini-2.0-flash","gemini-2.5-flash","gemini-2.5-flash-preview-04-17","gemini-2.5-flash-preview-05-20","gemini-2.5-flash-preview-09-2025","gemini-3-flash-preview","gemini-3.8-flash"],"deprecatedImageModelNames":["imagen-3.0-generate-001","imagen-3.0-generate-002"],"deprecatedGenerateImageModelNames":["gemini-2.5-flash-image-preview","gemini-2.5-flash-image","gemini-3.1-flash-image-preview"],"deprecatedImageTransformModelNames":["gemini-3-pro-image-preview-11-2025"]})</script><script data-bard-client-injected="true">(function() {
+  const OVERLAY_SELECTOR =
+    'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="combobox"]';
+
+  function isVisibleOverlay(element) {
+    if (element.closest('[hidden], [aria-hidden="true"], [inert]')) {
+      return false;
+    }
+    if (window.getComputedStyle(element).visibility === 'hidden') {
+      return false;
+    }
+    for (let cur = element; cur; cur = cur.parentElement) {
+      if (window.getComputedStyle(cur).display === 'none') {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function hasOpenOverlay() {
+    const candidates = document.querySelectorAll(OVERLAY_SELECTOR);
+    for (let i = 0; i < candidates.length; i++) {
+      if (isVisibleOverlay(candidates[i])) {
+        return true;
+      }
+    }
+    try {
+      if (document.querySelector('[popover]:popover-open')) {
+        return true;
+      }
+    } catch (e) {
+      // Ignore engines that do not support :popover-open.
+    }
+    return false;
+  }
+
+  function isNonEmptySearchInput(target) {
+    return (
+      Boolean(target) &&
+      target.tagName === 'INPUT' &&
+      typeof target.type === 'string' &&
+      target.type.toLowerCase() === 'search' &&
+      typeof target.value === 'string' &&
+      target.value.length > 0
+    );
+  }
+
+  function shouldIgnoreEscape(event) {
+    return (
+      event.key !== 'Escape' ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.isComposing ||
+      event.repeat ||
+      event.keyCode === 229 ||
+      isNonEmptySearchInput(event.target)
+    );
+  }
+
+  let shouldIgnoreCaptureState = false;
+
+  window.addEventListener(
+    'keydown',
+    function(event) {
+      if (event.key === 'Escape') {
+        shouldIgnoreCaptureState =
+          hasOpenOverlay() || isNonEmptySearchInput(event.target);
+      }
+    },
+    {capture: true},
+  );
+
+  window.addEventListener('keydown', function(event) {
+    if (
+      shouldIgnoreEscape(event) ||
+      event.defaultPrevented ||
+      shouldIgnoreCaptureState
+    ) {
+      return;
+    }
+    const wasBlockedOnCapture = shouldIgnoreCaptureState;
+    queueMicrotask(function() {
+      if (event.defaultPrevented || wasBlockedOnCapture) {
+        return;
+      }
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({'type': 'escapeKey'}, '*');
+      }
+    });
+  });
+})();</script><script data-bard-client-injected="true">(function() {
+  function normalizeSlug(str) {
+    try {
+      return str
+        .trim()
+        .toLowerCase()
+        .replace(/[^p{L}p{N}s_-]/gu, '')
+        .replace(/s+/g, '-');
+    } catch (e) {
+      return str
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9s_-]/g, '')
+        .replace(/s+/g, '-');
+    }
+  }
+
+  function findTargetElement(hash) {
+    if (!hash || hash === '#') {
+      return null;
+    }
+    const rawId = hash.startsWith('#') ? hash.slice(1) : hash;
+    let decodedId = rawId;
+    try {
+      decodedId = decodeURIComponent(rawId);
+    } catch (e) {
+      // Ignore URI malformed errors.
+    }
+
+    // 1. Direct ID match (raw and decoded).
+    let target = document.getElementById(rawId) || document.getElementById(decodedId);
+    if (target) {
+      return target;
+    }
+
+    // 2. Name attribute match (<a name="...">).
+    try {
+      if (typeof CSS !== 'undefined' && CSS.escape) {
+        target =
+          document.querySelector('[name="' + CSS.escape(rawId) + '"]') ||
+          document.querySelector('[name="' + CSS.escape(decodedId) + '"]');
+      } else {
+        const namedElements = document.getElementsByName(rawId);
+        if (namedElements && namedElements.length > 0) {
+          return namedElements[0];
+        }
+      }
+    } catch (e) {
+      // Ignore querySelector syntax errors.
+    }
+    if (target) {
+      return target;
+    }
+
+    // 3. Match heading text by slug (for Markdown TOCs where headings lack explicit IDs).
+    const targetSlug = normalizeSlug(decodedId);
+    if (targetSlug) {
+      for (const heading of document.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
+        if (normalizeSlug(heading.textContent || '') === targetSlug) {
+          return heading;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  document.addEventListener('click', function(event) {
+    const target = event.target;
+    const anchor = target && typeof target.closest === 'function' ? target.closest('a') : null;
+    if (!anchor) {
+      return;
+    }
+
+    const href = anchor.getAttribute('href');
+    if (
+      !href ||
+      href.trim().toLowerCase().startsWith('javascript:') ||
+      anchor.hasAttribute('download')
+    ) {
+      return;
+    }
+
+    // Check if the link is an in-page hash / anchor link.
+    if (href.startsWith('#')) {
+      event.preventDefault();
+      const targetElement = findTargetElement(href);
+      if (targetElement) {
+        targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
+      }
+      return;
+    }
+
+    // Check if the URL has the same origin/pathname but with a hash.
+    try {
+      const url = new URL(anchor.href, window.location.href);
+      if (
+        url.hash &&
+        url.origin === window.location.origin &&
+        url.pathname === window.location.pathname
+      ) {
+        event.preventDefault();
+        const targetElement = findTargetElement(url.hash);
+        if (targetElement) {
+          targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
+        }
+        return;
+      }
+    } catch (e) {
+      // Fall through if URL parsing fails.
+    }
+
+    // For all external or full navigation links, prevent iframe-level navigation
+    // (which breaks in AGSA WebView or sandboxed iframes) and ensure they open
+    // safely in a new tab/window.
+    if (anchor.target !== '_blank') {
+      event.preventDefault();
+      window.open(anchor.href, '_blank', 'noopener,noreferrer');
+    }
+  }, {capture: true});
+})();</script><script data-bard-client-injected="true">(function(){'use strict';function a(){window.parent.postMessage({type:"interaction"},"*")}window.addEventListener("click",a,{capture:!0,passive:!0});window.addEventListener("touchstart",a,{capture:!0,passive:!0});window.addEventListener("keydown",a,{capture:!0,passive:!0});}).call(this);
+</script><script data-bard-client-injected="true">(function() {
+  const originalConsoleLog = console.log;
+  const originalConsoleError = console.error;
+
+    /**
+   * Normalizes an error event or a promise rejection reason into a structured error object.
+   * @param {*} errorEventOrReason The error object or reason.
+   * @return {object} Structured error data { message, name, stack }.
+   */
+  function getErrorObject(errorEventOrReason) {
+    if (errorEventOrReason instanceof Error) {
+      return {
+        message: errorEventOrReason.message,
+        name: errorEventOrReason.name,
+        stack: errorEventOrReason.stack,
+      };
+    }
+    // Fallback for non-Error objects.
+    try {
+      return {
+        message: JSON.stringify(errorEventOrReason),
+        name: 'UnknownErrorType',
+        stack: null,
+      };
+    } catch (e) {
+      return {
+        message: String(errorEventOrReason),
+        name: 'UnknownErrorTypeNonStringifiable',
+        stack: null,
+      };
+    }
+  }
+
+  /**
+   * Converts an array of arguments (from log/error) into a single string.
+   * Handles Error objects specially to include their message and stack.
+   * @param {Array<*>} args - Arguments passed to console methods.
+   * @return {string} A string representation of the arguments.
+   */
+  function stringifyArgs(args) {
+    return args
+      .map((arg) => {
+        if (arg instanceof Error) {
+          const {message, stack} = arg;
+          return `Error: ${message}${stack ? ('\nStack: ' + stack) : ''}`;
+        }
+        if (typeof arg === 'object' && arg !== null) {
+          try {
+            return JSON.stringify(arg);
+          } catch (error) {
+            return '[Circular Object]';
+          }
+        } else {
+          return String(arg);
+        }
+      })
+      .join(' ');
+  }
+
+  console.log = function(...args) {
+    const logString = stringifyArgs(args);
+    window.parent.postMessage({ type: 'log', message: logString }, '*');
+    originalConsoleLog.apply(console, args);
+  };
+
+  console.error = function(...args) {
+    let errorData;
+    if (args.length > 0 && args[0] instanceof Error) {
+      const err = args[0];
+      // If the first arg is an Error, capture its details.
+      errorData = {
+        type: 'error',
+        source: 'CONSOLE_ERROR',
+        ...getErrorObject(err),
+        rawArgsString: stringifyArgs(args.slice(1)),
+        timestamp: new Date().toISOString(),
+      };
+    } else {
+      // If not an Error object, treat all args as a general error message.
+      errorData = {
+        type: 'error',
+        source: 'CONSOLE_ERROR',
+        message: stringifyArgs(args),
+        name: 'ConsoleLoggedError',
+        stack: null,
+        timestamp: new Date().toISOString(),
+      };
+    }
+    window.parent.postMessage(errorData, '*');
+    originalConsoleError.apply(console, args);
+  };
+
+  // Listen for global unhandled synchronous errors.
+  window.addEventListener('error', function(event) {
+    const errorDetails = event.error ? getErrorObject(event.error) : {
+      message: event.message,
+      name: 'GlobalError',
+      stack: null,
+      filename: event.filename,
+      lineno: event.lineno,
+      colno: event.colno,
+    };
+
+    window.parent.postMessage({
+      type: 'error',
+      source: 'global',
+      ...errorDetails,
+      message: errorDetails.message || event.message,
+      timestamp: new Date().toISOString(),
+    }, '*');
+  });
+
+  // Listen for unhandled promise rejections (asynchronous errors).
+  window.addEventListener('unhandledrejection', function(event) {
+    const errorDetails = getErrorObject(event.reason);
+
+    window.parent.postMessage({
+      type: 'error',
+      source: 'unhandledrejection',
+      ...errorDetails,
+      message: errorDetails.message || 'Unhandled Promise Rejection',
+      timestamp: new Date().toISOString(),
+    }, '*');
+  });
+
+})();</script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Contagem Regressiva — Encontro Jovem FJU 1000</title>
+  <meta name="description" content="Contagem regressiva oficial para o Encontro Jovem FJU 1000 — Sábado, 16 de janeiro de 2027 às 16h — Av. Celso Garcia, 499 - Brás, São Paulo - SP.">
+
+  <!-- Google Fonts: Montserrat, Bebas Neue e Allura -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+  <link href="https://fonts.googleapis.com/css2?family=Allura&amp;family=Bebas+Neue&amp;family=Montserrat:wght@400;600;700;800;900&amp;display=swap" rel="stylesheet">
+
+  <script>
+    /* =====================================================================
+       CONFIGURAÇÃO DE ARTE OFICIAL EMBUTIDA
+       (Preenchida automaticamente ao clicar em "Baixar index.html com Arte Oficial Embutida")
+       ===================================================================== */
+    window.__EMBEDDED_ASSETS__ = {"logoDataUrl":null,"logoCrop":{"enabled":false,"zoom":2.1,"x":0,"y":0,"blend":"normal"},"bgDataUrl":null,"videoDataUrl":null};
+  </script>
+
+  <style>
+    :root {
+      --bg-abyss: #040b18;
+      --bg-royal: #0e4363;
+      --bg-teal: #13587a;
+      --gold-core: #f5b041;
+      --gold-light: #ffd275;
+      --gold-accent: #e8a948;
+      --glass-bg: rgba(4, 12, 24, 0.80);
+      --glass-bg-soft: rgba(4, 12, 24, 0.56);
+      --glass-border: rgba(205, 226, 245, 0.18);
+      --gold-border: rgba(232, 169, 72, 0.36);
+      --ui-text: #f3f8fd;
+      --ui-muted: #9eb4ca;
+
+      /* Ajustes de fundo independentes por modo */
+      --bg-blur-crono: 0px;
+      --bg-dim-crono: 0.38;
+      --bg-sat-crono: 1.05;
+      --bg-blur-dias: 7px;
+      --bg-dim-dias: 0.42;
+      --bg-sat-dias: 1.08;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background-color: var(--bg-abyss);
+      color: var(--ui-text);
+      font-family: 'Montserrat', sans-serif;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      user-select: none;
+    }
+
+    /* Modos de Chroma / Transparente para OBS / vMix / Holyrics */
+    body.chroma-transparent,
+    body.chroma-transparent #stageWrap {
+      background: transparent !important;
+    }
+    body.chroma-green {
+      background: #00b140 !important;
+    }
+    body.chroma-blue {
+      background: #0047bb !important;
+    }
+    body.chroma-transparent #bgCanvas,
+    body.chroma-transparent #officialBgImg,
+    body.chroma-transparent #officialVideoBg,
+    body.chroma-transparent #bgScrim,
+    body.chroma-transparent .rings-layer,
+    body.chroma-green #bgCanvas,
+    body.chroma-green #officialBgImg,
+    body.chroma-green #officialVideoBg,
+    body.chroma-green #bgScrim,
+    body.chroma-green .rings-layer,
+    body.chroma-blue #bgCanvas,
+    body.chroma-blue #officialBgImg,
+    body.chroma-blue #officialVideoBg,
+    body.chroma-blue #bgScrim,
+    body.chroma-blue .rings-layer {
+      opacity: 0 !important;
+      pointer-events: none;
+    }
+
+    /* Ocultar HUD */
+    body.hud-hidden .top-actions,
+    body.hud-hidden .mode-pill,
+    body.hud-hidden .preview-banner,
+    body.hud-hidden .obs-quick-bar {
+      opacity: 0 !important;
+      pointer-events: none !important;
+      transform: translateY(-8px);
+    }
+    body.hud-hidden .mode-pill {
+      transform: translateX(-50%) translateY(10px);
+    }
+
+    /* Drag & Drop Overlay */
+    .drop-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 200;
+      background: rgba(4, 11, 24, 0.88);
+      backdrop-filter: blur(10px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 2rem;
+      border: 2px dashed var(--gold-light);
+    }
+    .drop-overlay.active {
+      display: flex;
+    }
+    .drop-card {
+      text-align: center;
+      max-width: 440px;
+    }
+    .drop-card h2 {
+      font-family: 'Bebas Neue', sans-serif;
+      font-size: 2.6rem;
+      letter-spacing: 0.08em;
+      color: var(--gold-light);
+      margin-bottom: 0.5rem;
+    }
+    .drop-card p {
+      font-size: 0.88rem;
+      color: #dbe8f5;
+      line-height: 1.5;
+    }
+
+    /* Palco de Fundo */
+    #bgCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 0;
+      display: block;
+      transition: opacity 0.4s ease;
+    }
+
+    #officialBgImg,
+    #officialVideoBg {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      z-index: 1;
+      display: none;
+      pointer-events: none;
+      transform: scale(1.06);
+      transition: filter 0.35s ease, opacity 0.35s ease;
+    }
+    #officialBgImg.active,
+    #officialVideoBg.active {
+      display: block;
+    }
+
+    body.mode-cronometro #officialBgImg,
+    body.mode-cronometro #officialVideoBg,
+    body.mode-obs.obs-sub-cronometro #officialBgImg,
+    body.mode-obs.obs-sub-cronometro #officialVideoBg {
+      filter: blur(var(--bg-blur-crono)) saturate(var(--bg-sat-crono));
+    }
+    body.mode-dias #officialBgImg,
+    body.mode-dias #officialVideoBg,
+    body.mode-obs.obs-sub-dias #officialBgImg,
+    body.mode-obs.obs-sub-dias #officialVideoBg {
+      filter: blur(var(--bg-blur-dias)) saturate(var(--bg-sat-dias));
+    }
+
+    #bgScrim {
+      position: fixed;
+      inset: 0;
+      z-index: 2;
+      pointer-events: none;
+      transition: background 0.35s ease, opacity 0.35s ease;
+    }
+    body.mode-cronometro #bgScrim,
+    body.mode-obs.obs-sub-cronometro #bgScrim {
+      background: radial-gradient(circle at 50% 48%, rgba(4, 11, 24, calc(var(--bg-dim-crono) * 0.55)) 0%, rgba(4, 11, 24, calc(var(--bg-dim-crono) + 0.34)) 82%);
+    }
+    body.mode-dias #bgScrim,
+    body.mode-obs.obs-sub-dias #bgScrim {
+      background: radial-gradient(circle at 50% 46%, rgba(4, 11, 24, calc(var(--bg-dim-dias) * 0.45)) 0%, rgba(4, 11, 24, calc(var(--bg-dim-dias) + 0.38)) 82%);
+    }
+
+    /* Anéis Concêntricos SVG */
+    .rings-layer {
+      position: fixed;
+      inset: 0;
+      z-index: 3;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      overflow: hidden;
+      transition: opacity 0.4s ease;
+    }
+    .rings-svg {
+      width: max(106vmin, 600px);
+      height: max(106vmin, 600px);
+      max-width: none;
+      will-change: transform;
+    }
+
+    .ring-spin-cw-slow {
+      transform-origin: 500px 500px;
+      animation: rotCW 240s linear infinite;
+    }
+    .ring-spin-ccw-slow {
+      transform-origin: 500px 500px;
+      animation: rotCCW 190s linear infinite;
+    }
+    .ring-spin-cw-mid {
+      transform-origin: 500px 500px;
+      animation: rotCW 150s linear infinite;
+    }
+    body.pause-motion .ring-spin-cw-slow,
+    body.pause-motion .ring-spin-ccw-slow,
+    body.pause-motion .ring-spin-cw-mid,
+    body.pause-motion .core-glow {
+      animation-play-state: paused !important;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .ring-spin-cw-slow, .ring-spin-ccw-slow, .ring-spin-cw-mid, .core-glow {
+        animation: none !important;
+      }
+    }
+
+    @keyframes rotCW {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    @keyframes rotCCW {
+      from { transform: rotate(360deg); }
+      to { transform: rotate(0deg); }
+    }
+
+    .script-outer {
+      font-family: 'Allura', cursive;
+      font-size: 31px;
+      fill: rgba(232, 242, 252, 0.72);
+    }
+    .script-inner {
+      font-family: 'Allura', cursive;
+      font-size: 25px;
+      fill: rgba(220, 236, 250, 0.54);
+    }
+
+    /* Estrutura Principal */
+    #stageWrap {
+      position: relative;
+      z-index: 4;
+      width: 100%;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: clamp(1rem, 3.2vh, 2.5rem) clamp(0.9rem, 3.5vw, 2.4rem) clamp(3.6rem, 7.6vh, 5.2rem);
+      text-align: center;
+    }
+
+    /* Aviso discreto e dispensável de prévia */
+    .preview-banner {
+      position: fixed;
+      top: 0.85rem;
+      left: 0.9rem;
+      z-index: 35;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.55rem;
+      padding: 0.42rem 0.8rem;
+      border-radius: 999px;
+      background: rgba(4, 12, 24, 0.68);
+      border: 1px solid rgba(232, 169, 72, 0.34);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      font-size: 0.65rem;
+      font-weight: 700;
+      color: #e6eff8;
+      cursor: pointer;
+      max-width: calc(100vw - 190px);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      transition: opacity 0.3s ease, transform 0.3s ease;
+    }
+    .preview-banner.hidden {
+      display: none !important;
+    }
+    .preview-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--gold-core);
+      flex-shrink: 0;
+    }
+    .preview-dismiss {
+      background: transparent;
+      border: none;
+      color: var(--ui-muted);
+      font-size: 0.95rem;
+      line-height: 1;
+      cursor: pointer;
+      margin-left: 0.15rem;
+    }
+
+    /* Controles superiores direitos */
+    .top-actions {
+      position: fixed;
+      top: 0.8rem;
+      right: 0.85rem;
+      z-index: 40;
+      display: flex;
+      align-items: center;
+      gap: 0.38rem;
+      transition: opacity 0.3s ease, transform 0.3s ease;
+    }
+    .action-btn {
+      height: 36px;
+      padding: 0 0.72rem;
+      border-radius: 10px;
+      border: 1px solid var(--glass-border);
+      background: var(--glass-bg-soft);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      color: #eef5fc;
+      font-family: 'Montserrat', sans-serif;
+      font-size: 0.64rem;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.38rem;
+      cursor: pointer;
+      transition: background 0.2s ease, border-color 0.2s ease;
+    }
+    .action-btn:hover {
+      background: rgba(14, 67, 99, 0.78);
+      border-color: var(--gold-border);
+    }
+    .action-btn.icon-only {
+      width: 36px;
+      padding: 0;
+      justify-content: center;
+    }
+    .action-btn.highlight {
+      border-color: rgba(232, 169, 72, 0.48);
+      color: var(--gold-light);
+    }
+
+    /* LOGO OFICIAL (3 opções: PNG transparente, JPG recortado com máscara radial, ou fallback SVG) */
+    .brand-zone {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 5;
+      margin-top: clamp(0.2rem, 1vh, 0.8rem);
+      transition: transform 0.35s ease;
+    }
+    .logo-slot {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #officialLogoImg {
+      display: none;
+      max-width: clamp(200px, 34vw, 390px);
+      max-height: clamp(82px, 16vh, 165px);
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      filter: drop-shadow(0 8px 24px rgba(0, 0, 0, 0.78));
+    }
+    #officialLogoImg.active {
+      display: block;
+    }
+
+    /* Modo recorte suave para 1000704471.jpg */
+    .logo-crop-wrap {
+      display: none;
+      position: relative;
+      width: clamp(220px, 34vw, 410px);
+      aspect-ratio: 2.35 / 1;
+      overflow: hidden;
+      border-radius: 50%;
+      -webkit-mask-image: radial-gradient(ellipse 50% 48% at 50% 50%, #000 54%, transparent 98%);
+      mask-image: radial-gradient(ellipse 50% 48% at 50% 50%, #000 54%, transparent 98%);
+    }
+    .logo-crop-wrap.active {
+      display: block;
+    }
+    #officialLogoCropImg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform-origin: center center;
+    }
+
+    /* Fallback vetorial fiel ENCONTRO JOVEM FJU 1000 */
+    #fallbackLogoSvg {
+      width: clamp(210px, 31vw, 360px);
+      height: auto;
+      display: block;
+      filter: drop-shadow(0 8px 24px rgba(0, 0, 0, 0.85));
+    }
+    #fallbackLogoSvg.hidden {
+      display: none;
+    }
+
+    /* Halo âmbar sutil atrás do centro */
+    .core-glow {
+      position: absolute;
+      width: clamp(220px, 46vmin, 480px);
+      height: clamp(220px, 46vmin, 480px);
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(245, 176, 65, 0.24) 0%, rgba(232, 169, 72, 0.08) 42%, transparent 70%);
+      pointer-events: none;
+      z-index: -1;
+      animation: breatheGlow 5.5s ease-in-out infinite;
+    }
+    @keyframes breatheGlow {
+      0%, 100% { transform: scale(0.95); opacity: 0.72; }
+      50% { transform: scale(1.06); opacity: 1; }
+    }
+
+    /* ZONA CENTRAL (HERO) */
+    .hero-zone {
+      position: relative;
+      z-index: 5;
+      width: 100%;
+      max-width: 1120px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      flex: 1;
+      padding: 0.4rem 0;
+    }
+
+    /* Gradiente metálico prateado/cromado oficial (Bebas Neue / Montserrat Black) */
+    .metal-silver {
+      background: linear-gradient(168deg, #6b7178 0%, #dce1e6 24%, #ffffff 42%, #8e949c 62%, #4e545c 80%, #c4c9d0 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      -webkit-text-stroke: 0.6px rgba(255, 255, 255, 0.22);
+      filter: drop-shadow(0 8px 20px rgba(0, 0, 0, 0.88)) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.7));
+    }
+
+    /* MODO 1: FALTAM X DIAS (Fiel ao cartaz 1000705304.png) */
+    .view-dias {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+    }
+    .view-dias.active {
+      display: flex;
+    }
+
+    .dias-composition {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: clamp(0.85rem, 3.8vw, 3.4rem);
+      width: 100%;
+      line-height: 1;
+    }
+
+    .dias-side-word {
+      font-family: 'Bebas Neue', sans-serif;
+      font-weight: 400;
+      font-size: clamp(2.1rem, 6.2vw, 5.1rem);
+      letter-spacing: 0.055em;
+      text-transform: uppercase;
+      line-height: 0.9;
+      flex-shrink: 0;
+    }
+
+    .dias-hero-number {
+      font-family: 'Bebas Neue', sans-serif;
+      font-weight: 400;
+      font-size: clamp(8.2rem, 34vmin, 22rem);
+      line-height: 0.78;
+      letter-spacing: -0.01em;
+      font-variant-numeric: tabular-nums;
+      padding: 0 0.04em;
+    }
+    .dias-hero-number.two-digits {
+      font-size: clamp(6.6rem, 27vmin, 17.5rem);
+    }
+    .dias-hero-number.word-mode {
+      font-size: clamp(5rem, 19vmin, 12.5rem);
+      letter-spacing: 0.02em;
+    }
+
+    .dias-detail-bar {
+      display: none;
+      margin-top: clamp(0.6rem, 1.8vh, 1.2rem);
+      padding: 0.38rem 1rem;
+      border-radius: 999px;
+      background: rgba(4, 12, 24, 0.58);
+      border: 1px solid rgba(205, 226, 245, 0.16);
+      font-size: clamp(0.62rem, 1.1vw, 0.78rem);
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #d7e6f4;
+      font-variant-numeric: tabular-nums;
+    }
+    .dias-detail-bar.visible {
+      display: inline-block;
+    }
+
+    /* MODO 2: CRONÔMETRO (Montserrat Black 900) */
+    .view-cronometro {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      gap: clamp(0.8rem, 2.2vh, 1.5rem);
+    }
+    .view-cronometro.active {
+      display: flex;
+    }
+    .crono-kicker {
+      display: none;
+      font-family: 'Montserrat', sans-serif;
+      font-weight: 800;
+      font-size: clamp(0.68rem, 1.3vw, 0.92rem);
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: var(--gold-light);
+    }
+    .crono-kicker.visible {
+      display: block;
+    }
+    .crono-grid {
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      gap: clamp(0.5rem, 2vw, 1.9rem);
+      width: 100%;
+    }
+    .crono-block {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-width: clamp(64px, 14vw, 152px);
+    }
+    .crono-value {
+      font-family: 'Montserrat', sans-serif;
+      font-weight: 900;
+      font-variant-numeric: tabular-nums;
+      font-size: clamp(2.6rem, 8.8vw, 6.4rem);
+      line-height: 0.92;
+      letter-spacing: -0.025em;
+    }
+    .crono-label {
+      margin-top: clamp(0.32rem, 1vh, 0.65rem);
+      font-family: 'Montserrat', sans-serif;
+      font-weight: 800;
+      font-size: clamp(0.58rem, 1.15vw, 0.88rem);
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: rgba(235, 243, 252, 0.92);
+      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.88);
+      padding-left: 0.22em;
+    }
+    .crono-sep {
+      width: 1px;
+      height: clamp(2rem, 5.8vw, 4.2rem);
+      margin-top: clamp(0.35rem, 0.9vw, 0.8rem);
+      background: linear-gradient(180deg, transparent 0%, rgba(232, 169, 72, 0.5) 50%, transparent 100%);
+      flex-shrink: 0;
+    }
+
+    /* RODAPÉ OFICIAL */
+    .footer-official {
+      position: relative;
+      z-index: 5;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.16rem;
+      text-shadow: 0 4px 18px rgba(0, 0, 0, 0.92);
+      transition: opacity 0.3s ease;
+    }
+    .footer-official.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .footer-line-1 {
+      font-family: 'Montserrat', sans-serif;
+      font-weight: 900;
+      font-size: clamp(1.35rem, 3.8vw, 3.1rem);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: #ffffff;
+      line-height: 1.05;
+    }
+    .footer-line-2 {
+      font-family: 'Montserrat', sans-serif;
+      font-weight: 800;
+      font-size: clamp(0.68rem, 1.55vw, 1.2rem);
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #f4f8fc;
+      line-height: 1.2;
+    }
+
+    /* Barra rápida do modo OBS */
+    .obs-quick-bar {
+      position: fixed;
+      top: 0.85rem;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 38;
+      display: none;
+      align-items: center;
+      gap: 0.35rem;
+      padding: 0.28rem 0.45rem;
+      border-radius: 999px;
+      background: var(--glass-bg);
+      border: 1px solid var(--glass-border);
+      backdrop-filter: blur(12px);
+      font-size: 0.6rem;
+      font-weight: 800;
+    }
+    body.mode-obs .obs-quick-bar {
+      display: inline-flex;
+    }
+    .obs-chip {
+      border: none;
+      background: transparent;
+      color: var(--ui-muted);
+      font-family: 'Montserrat', sans-serif;
+      font-size: 0.6rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      padding: 0.32rem 0.62rem;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .obs-chip.active {
+      background: rgba(232, 169, 72, 0.25);
+      color: #fff;
+    }
+
+    /* Seletor em Pílula Flutuante */
+    .mode-pill {
+      position: fixed;
+      bottom: clamp(0.7rem, 1.9vh, 1.2rem);
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 38;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.22rem;
+      padding: 0.28rem;
+      border-radius: 999px;
+      background: rgba(4, 12, 24, 0.72);
+      border: 1px solid rgba(205, 226, 245, 0.22);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+      transition: opacity 0.3s ease, transform 0.3s ease;
+    }
+    .pill-btn {
+      border: none;
+      background: transparent;
+      color: var(--ui-muted);
+      font-family: 'Montserrat', sans-serif;
+      font-weight: 800;
+      font-size: clamp(0.56rem, 0.95vw, 0.68rem);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      padding: 0.45rem 0.85rem;
+      border-radius: 999px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.2s ease;
+    }
+    .pill-btn:hover { color: #ffffff; }
+    .pill-btn.active {
+      background: linear-gradient(180deg, rgba(245, 176, 65, 0.26) 0%, rgba(232, 169, 72, 0.14) 100%);
+      color: #ffffff;
+      box-shadow: inset 0 0 0 1px rgba(245, 176, 65, 0.55);
+    }
+
+    /* Drawers / Modais (Identidade Oficial, Exportar PNG, Evento, Config) */
+    .drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      background: rgba(2, 7, 15, 0.66);
+      backdrop-filter: blur(5px);
+      -webkit-backdrop-filter: blur(5px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s ease;
+    }
+    .drawer-backdrop.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .drawer {
+      position: fixed;
+      top: 0;
+      right: 0;
+      z-index: 70;
+      width: min(440px, 95vw);
+      height: 100dvh;
+      background: var(--glass-bg);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+      border-left: 1px solid var(--gold-border);
+      box-shadow: -20px 0 60px rgba(0, 0, 0, 0.65);
+      transform: translateX(100%);
+      transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+      user-select: text;
+    }
+    .drawer.open {
+      transform: translateX(0);
+    }
+    .drawer-header {
+      position: sticky;
+      top: 0;
+      z-index: 3;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 1rem 1.25rem;
+      background: rgba(4, 12, 24, 0.94);
+      border-bottom: 1px solid var(--glass-border);
+    }
+    .drawer-title {
+      font-size: 0.82rem;
+      font-weight: 900;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--gold-light);
+    }
+    .drawer-body {
+      padding: 1.15rem 1.25rem 2.2rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.95rem;
+    }
+    .drawer-section {
+      font-size: 0.62rem;
+      font-weight: 900;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--gold-core);
+      margin-top: 0.3rem;
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 0.34rem;
+    }
+    .field label {
+      font-size: 0.66rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--ui-muted);
+      display: flex;
+      justify-content: space-between;
+    }
+    .input, .select {
+      width: 100%;
+      padding: 0.62rem 0.78rem;
+      border-radius: 10px;
+      border: 1px solid var(--glass-border);
+      background: rgba(2, 8, 18, 0.86);
+      color: #f3f8fd;
+      font-family: 'Montserrat', sans-serif;
+      font-size: 0.78rem;
+      font-weight: 700;
+      outline: none;
+    }
+    .input:focus, .select:focus {
+      border-color: var(--gold-light);
+    }
+    .range {
+      width: 100%;
+      accent-color: var(--gold-core);
+      cursor: pointer;
+    }
+    .btn {
+      padding: 0.68rem 0.82rem;
+      border-radius: 10px;
+      border: 1px solid var(--glass-border);
+      background: rgba(14, 67, 99, 0.65);
+      color: #f3f8fd;
+      font-family: 'Montserrat', sans-serif;
+      font-size: 0.68rem;
+      font-weight: 800;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      cursor: pointer;
+      text-align: center;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.4rem;
+      transition: background 0.2s ease, border-color 0.2s ease;
+    }
+    .btn:hover {
+      background: rgba(19, 88, 122, 0.9);
+      border-color: var(--gold-border);
+    }
+    .btn-gold {
+      background: linear-gradient(180deg, rgba(245, 176, 65, 0.30) 0%, rgba(168, 108, 28, 0.36) 100%);
+      border-color: rgba(245, 176, 65, 0.58);
+      color: #fff8e8;
+    }
+    .btn-gold:hover {
+      background: linear-gradient(180deg, rgba(245, 176, 65, 0.44) 0%, rgba(232, 169, 72, 0.42) 100%);
+    }
+    .btn-ghost {
+      background: transparent;
+      color: var(--ui-muted);
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.5rem;
+    }
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.7rem;
+      padding: 0.34rem 0;
+      border-bottom: 1px solid rgba(205, 226, 245, 0.08);
+      font-size: 0.73rem;
+      font-weight: 700;
+      color: #dce7f2;
+    }
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 38px;
+      height: 21px;
+      flex-shrink: 0;
+    }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider {
+      position: absolute;
+      inset: 0;
+      cursor: pointer;
+      background: rgba(142, 164, 186, 0.32);
+      border-radius: 999px;
+      transition: 0.2s;
+    }
+    .slider::before {
+      content: "";
+      position: absolute;
+      height: 15px;
+      width: 15px;
+      left: 3px;
+      bottom: 3px;
+      background: #fff;
+      border-radius: 50%;
+      transition: 0.2s;
+    }
+    .switch input:checked + .slider { background: var(--gold-accent); }
+    .switch input:checked + .slider::before { transform: translateX(17px); }
+    .divider {
+      height: 1px;
+      background: var(--glass-border);
+      margin: 0.15rem 0;
+    }
+    .helper-note {
+      font-size: 0.67rem;
+      color: var(--ui-muted);
+      line-height: 1.48;
+    }
+    .info-card {
+      padding: 0.85rem 0.95rem;
+      border-radius: 12px;
+      background: rgba(2, 8, 18, 0.65);
+      border: 1px solid var(--glass-border);
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+    }
+    .info-card strong {
+      font-size: 0.78rem;
+      color: #fff;
+    }
+    .info-card span {
+      font-size: 0.72rem;
+      color: #bfd2e6;
+      line-height: 1.4;
+    }
+
+    /* Preview Canvas no Exportador PNG */
+    .export-preview-box {
+      width: 100%;
+      background: rgba(2, 8, 18, 0.72);
+      border: 1px solid var(--glass-border);
+      border-radius: 12px;
+      padding: 0.6rem;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 210px;
+    }
+    #exportPreviewCanvas {
+      max-width: 100%;
+      max-height: 290px;
+      border-radius: 8px;
+      background-image: linear-gradient(45deg, rgba(255,255,255,0.06) 25%, transparent 25%),
+                        linear-gradient(-45deg, rgba(255,255,255,0.06) 25%, transparent 25%),
+                        linear-gradient(45deg, transparent 75%, rgba(255,255,255,0.06) 75%),
+                        linear-gradient(-45deg, transparent 75%, rgba(255,255,255,0.06) 75%);
+      background-size: 16px 16px;
+      background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+    }
+
+    .hidden-input { display: none; }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      top: 1rem;
+      left: 50%;
+      transform: translateX(-50%) translateY(-14px);
+      z-index: 120;
+      padding: 0.56rem 1.1rem;
+      border-radius: 999px;
+      background: rgba(4, 12, 24, 0.94);
+      border: 1px solid var(--gold-border);
+      color: #f3f8fd;
+      font-size: 0.68rem;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.22s ease, transform 0.22s ease;
+    }
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    @media (max-width: 640px) {
+      .crono-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(112px, 152px));
+        gap: 1rem 0.85rem;
+      }
+      .crono-sep { display: none; }
+      .action-btn .btn-text { display: none; }
+      .action-btn { width: 36px; padding: 0; justify-content: center; }
+      .preview-banner { max-width: calc(100vw - 172px); font-size: 0.58rem; }
+      .dias-composition { gap: 0.55rem; }
+      .dias-side-word { font-size: clamp(1.65rem, 8.2vw, 2.8rem); }
+      .dias-hero-number { font-size: clamp(6.6rem, 34vw, 10.5rem); }
+      .dias-hero-number.two-digits { font-size: clamp(5.5rem, 29vw, 8.8rem); }
+      .pill-btn { padding: 0.42rem 0.66rem; font-size: 0.54rem; }
+    }
+  </style>
+</head>
+<body class="mode-dias obs-sub-dias">
+
+  <!-- Drag & Drop em qualquer lugar da tela -->
+  <div class="drop-overlay" id="dropOverlay">
+    <div class="drop-card">
+      <h2>Solte a Arte Oficial</h2>
+      <p>Solte um <strong>PNG transparente</strong> da logo, a arte completa <strong>1000704471.jpg</strong>, ou um vídeo <strong>.mp4 / .webm</strong> para aplicar instantaneamente.</p>
+    </div>
+  </div>
+
+  <!-- Fundo Procedural + Arte Oficial + Vídeo em Loop -->
+  <canvas id="bgCanvas" width="948" height="828"></canvas>
+  <img id="officialBgImg" alt="Fundo Oficial">
+  <video id="officialVideoBg" loop="" muted="" playsinline=""></video>
+  <div id="bgScrim"></div>
+
+  <!-- Anéis Concêntricos SVG -->
+  <div class="rings-layer" aria-hidden="true">
+    <svg class="rings-svg" viewBox="0 0 1000 1000" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <path id="outerRingPath" d="M 500,500 m -416,0 a 416,416 0 1,1 832,0 a 416,416 0 1,1 -832,0"></path>
+        <path id="innerRingPath" d="M 500,500 m -310,0 a 310,310 0 1,1 620,0 a 310,310 0 1,1 -620,0"></path>
+      </defs>
+
+      <g class="ring-spin-cw-slow">
+        <circle cx="500" cy="500" r="478" fill="none" stroke="rgba(205, 226, 245, 0.2)" stroke-width="1"></circle>
+        <circle cx="500" cy="500" r="466" fill="none" stroke="rgba(205, 226, 245, 0.34)" stroke-width="1"></circle>
+        <circle cx="500" cy="500" r="446" fill="none" stroke="rgba(205, 226, 245, 0.14)" stroke-width="0.9"></circle>
+        <g id="clockTicks"><line x1="500.00" y1="52.00" x2="500.00" y2="34.00" stroke="rgba(232,169,72,0.58)" stroke-width="2"></line><line x1="539.83" y1="44.74" x2="540.61" y2="35.77" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="579.36" y1="49.94" x2="580.92" y2="41.08" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="618.28" y1="58.57" x2="620.61" y2="49.88" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="656.30" y1="70.56" x2="659.38" y2="62.10" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="693.14" y1="85.82" x2="696.94" y2="77.66" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="724.00" y1="112.02" x2="733.00" y2="96.43" stroke="rgba(232,169,72,0.58)" stroke-width="2"></line><line x1="762.12" y1="125.65" x2="767.29" y2="118.28" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="793.75" y1="149.92" x2="799.54" y2="143.02" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="823.15" y1="176.85" x2="829.51" y2="170.49" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="850.08" y1="206.25" x2="856.98" y2="200.46" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="874.35" y1="237.88" x2="881.72" y2="232.71" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="887.98" y1="276.00" x2="903.57" y2="267.00" stroke="rgba(232,169,72,0.58)" stroke-width="2"></line><line x1="914.18" y1="306.86" x2="922.34" y2="303.06" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="929.44" y1="343.70" x2="937.90" y2="340.62" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="941.43" y1="381.72" x2="950.12" y2="379.39" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="950.06" y1="420.64" x2="958.92" y2="419.08" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="955.26" y1="460.17" x2="964.23" y2="459.39" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="948.00" y1="500.00" x2="966.00" y2="500.00" stroke="rgba(232,169,72,0.58)" stroke-width="2"></line><line x1="955.26" y1="539.83" x2="964.23" y2="540.61" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="950.06" y1="579.36" x2="958.92" y2="580.92" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="941.43" y1="618.28" x2="950.12" y2="620.61" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="929.44" y1="656.30" x2="937.90" y2="659.38" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="914.18" y1="693.14" x2="922.34" y2="696.94" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="887.98" y1="724.00" x2="903.57" y2="733.00" stroke="rgba(232,169,72,0.58)" stroke-width="2"></line><line x1="874.35" y1="762.12" x2="881.72" y2="767.29" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="850.08" y1="793.75" x2="856.98" y2="799.54" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="823.15" y1="823.15" x2="829.51" y2="829.51" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="793.75" y1="850.08" x2="799.54" y2="856.98" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="762.12" y1="874.35" x2="767.29" y2="881.72" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="724.00" y1="887.98" x2="733.00" y2="903.57" stroke="rgba(232,169,72,0.58)" stroke-width="2"></line><line x1="693.14" y1="914.18" x2="696.94" y2="922.34" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="656.30" y1="929.44" x2="659.38" y2="937.90" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="618.28" y1="941.43" x2="620.61" y2="950.12" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="579.36" y1="950.06" x2="580.92" y2="958.92" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="539.83" y1="955.26" x2="540.61" y2="964.23" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="500.00" y1="948.00" x2="500.00" y2="966.00" stroke="rgba(232,169,72,0.58)" stroke-width="2"></line><line x1="460.17" y1="955.26" x2="459.39" y2="964.23" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="420.64" y1="950.06" x2="419.08" y2="958.92" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="381.72" y1="941.43" x2="379.39" y2="950.12" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="343.70" y1="929.44" x2="340.62" y2="937.90" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="306.86" y1="914.18" x2="303.06" y2="922.34" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="276.00" y1="887.98" x2="267.00" y2="903.57" stroke="rgba(232,169,72,0.58)" stroke-width="2"></line><line x1="237.88" y1="874.35" x2="232.71" y2="881.72" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="206.25" y1="850.08" x2="200.46" y2="856.98" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="176.85" y1="823.15" x2="170.49" y2="829.51" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="149.92" y1="793.75" x2="143.02" y2="799.54" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="125.65" y1="762.12" x2="118.28" y2="767.29" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="112.02" y1="724.00" x2="96.43" y2="733.00" stroke="rgba(232,169,72,0.58)" stroke-width="2"></line><line x1="85.82" y1="693.14" x2="77.66" y2="696.94" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="70.56" y1="656.30" x2="62.10" y2="659.38" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="58.57" y1="618.28" x2="49.88" y2="620.61" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="49.94" y1="579.36" x2="41.08" y2="580.92" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="44.74" y1="539.83" x2="35.77" y2="540.61" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="52.00" y1="500.00" x2="34.00" y2="500.00" stroke="rgba(232,169,72,0.58)" stroke-width="2"></line><line x1="44.74" y1="460.17" x2="35.77" y2="459.39" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="49.94" y1="420.64" x2="41.08" y2="419.08" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="58.57" y1="381.72" x2="49.88" y2="379.39" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="70.56" y1="343.70" x2="62.10" y2="340.62" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="85.82" y1="306.86" x2="77.66" y2="303.06" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="112.02" y1="276.00" x2="96.43" y2="267.00" stroke="rgba(232,169,72,0.58)" stroke-width="2"></line><line x1="125.65" y1="237.88" x2="118.28" y2="232.71" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="149.92" y1="206.25" x2="143.02" y2="200.46" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="176.85" y1="176.85" x2="170.49" y2="170.49" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="206.25" y1="149.92" x2="200.46" y2="143.02" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="237.88" y1="125.65" x2="232.71" y2="118.28" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="276.00" y1="112.02" x2="267.00" y2="96.43" stroke="rgba(232,169,72,0.58)" stroke-width="2"></line><line x1="306.86" y1="85.82" x2="303.06" y2="77.66" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="343.70" y1="70.56" x2="340.62" y2="62.10" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="381.72" y1="58.57" x2="379.39" y2="49.88" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="420.64" y1="49.94" x2="419.08" y2="41.08" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line><line x1="460.17" y1="44.74" x2="459.39" y2="35.77" stroke="rgba(205,226,245,0.28)" stroke-width="0.9"></line></g>
+      </g>
+
+      <g class="ring-spin-ccw-slow">
+        <text class="script-outer">
+          <textPath href="#outerRingPath" id="outerScriptText">um só dia nos teus átrios vale mais que mil   •   um só dia nos teus átrios vale mais que mil   •   um só dia nos teus átrios vale mais que mil   •   um só dia nos teus átrios vale mais que mil   •   um só dia nos teus átrios vale mais que mil   •   </textPath>
+        </text>
+      </g>
+
+      <g class="ring-spin-cw-mid">
+        <circle cx="500" cy="500" r="358" fill="none" stroke="rgba(205, 226, 245, 0.25)" stroke-width="0.9"></circle>
+        <circle cx="500" cy="500" r="348" fill="none" stroke="rgba(232, 169, 72, 0.2)" stroke-width="0.8"></circle>
+        <path d="M 500 142 A 358 358 0 0 1 753 247" fill="none" stroke="rgba(255, 255, 255, 0.42)" stroke-width="1.6"></path>
+        <path d="M 500 858 A 358 358 0 0 1 247 753" fill="none" stroke="rgba(255, 255, 255, 0.42)" stroke-width="1.6"></path>
+      </g>
+
+      <g class="ring-spin-cw-slow">
+        <text class="script-inner">
+          <textPath href="#innerRingPath" id="innerScriptText">um só dia nos teus átrios vale mais que mil   •   um só dia nos teus átrios vale mais que mil   •   um só dia nos teus átrios vale mais que mil   •   um só dia nos teus átrios vale mais que mil   •   um só dia nos teus átrios vale mais que mil   •   </textPath>
+        </text>
+      </g>
+    </svg>
+  </div>
+
+  <!-- Aviso discreto de prévia (dispensável) -->
+  <div class="preview-banner" id="previewBanner" title="Clique para enviar a arte oficial">
+    <span class="preview-dot"></span>
+    <span>Usando prévia — clique em Arte Oficial para travar 1000704471.jpg / PNG</span>
+    <button class="preview-dismiss" id="dismissBannerBtn" title="Fechar aviso" aria-label="Fechar aviso">×</button>
+  </div>
+
+  <!-- Barra rápida do modo OBS -->
+  <div class="obs-quick-bar" id="obsQuickBar">
+    <button class="obs-chip active" data-obs-sub="dias">Faltam Dias</button>
+    <button class="obs-chip" data-obs-sub="cronometro">Cronômetro</button>
+    <button class="obs-chip active" data-chroma="none">Oficial</button>
+    <button class="obs-chip" data-chroma="transparent">Alpha</button>
+    <button class="obs-chip" data-chroma="green">Verde</button>
+    <button class="obs-chip" data-chroma="blue">Azul</button>
+  </div>
+
+  <!-- Ações superiores direitas -->
+  <div class="top-actions" id="topActions">
+    <button class="action-btn highlight" id="openIdentityBtn" title="Identidade Oficial">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>
+      <span class="btn-text">Arte Oficial</span>
+    </button>
+    <button class="action-btn icon-only" id="openEventBtn" title="Sobre o Evento" aria-label="Sobre o Evento">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
+    </button>
+    <button class="action-btn icon-only" id="fullscreenBtn" title="Tela Cheia (F)" aria-label="Tela Cheia">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"></path></svg>
+    </button>
+    <button class="action-btn icon-only" id="openSettingsBtn" title="Configurações" aria-label="Configurações">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+    </button>
+  </div>
+
+  <!-- PALCO PRINCIPAL (3 Zonas Verticais Harmoniosas) -->
+  <main id="stageWrap">
+    <!-- ZONA SUPERIOR: Logo Oficial -->
+    <header class="brand-zone">
+      <div class="logo-slot">
+        <!-- 1. PNG transparente direto -->
+        <img id="officialLogoImg" alt="Logo Oficial Encontro Jovem FJU 1000">
+        <!-- 2. Recorte suave de arte completa (1000704471.jpg) -->
+        <div class="logo-crop-wrap" id="logoCropWrap">
+          <img id="officialLogoCropImg" alt="Logo Oficial Recortada">
+        </div>
+        <!-- 3. Fallback vetorial de alta fidelidade -->
+        <svg id="fallbackLogoSvg" viewBox="0 0 400 132" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Encontro Jovem FJU 1000">
+          <defs>
+            <linearGradient id="metalGrad1000" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stop-color="#6b7178"></stop>
+              <stop offset="22%" stop-color="#dce1e6"></stop>
+              <stop offset="44%" stop-color="#ffffff"></stop>
+              <stop offset="68%" stop-color="#8e949c"></stop>
+              <stop offset="86%" stop-color="#4e545c"></stop>
+              <stop offset="100%" stop-color="#c4c9d0"></stop>
+            </linearGradient>
+            <radialGradient id="amberLogoGlow" cx="50%" cy="62%" r="48%">
+              <stop offset="0%" stop-color="rgba(255, 210, 117, 0.34)"></stop>
+              <stop offset="60%" stop-color="rgba(245, 176, 65, 0.08)"></stop>
+              <stop offset="100%" stop-color="rgba(245, 176, 65, 0)"></stop>
+            </radialGradient>
+          </defs>
+          <ellipse cx="200" cy="76" rx="165" ry="48" fill="url(#amberLogoGlow)"></ellipse>
+          <text x="200" y="30" text-anchor="middle" font-family="Montserrat, sans-serif" font-size="22" letter-spacing="1.6">
+            <tspan font-weight="400" fill="#eef4fb">ENCONTRO</tspan><tspan font-weight="800" fill="#ffffff">JOVEM FJU</tspan>
+          </text>
+          <text x="200" y="114" text-anchor="middle" font-family="Montserrat, sans-serif" font-weight="900" font-size="102" letter-spacing="-4" fill="rgba(0,0,0,0.68)" transform="translate(0,4)">1000</text>
+          <text x="200" y="114" text-anchor="middle" font-family="Montserrat, sans-serif" font-weight="900" font-size="102" letter-spacing="-4" fill="url(#metalGrad1000)" stroke="rgba(255,255,255,0.4)" stroke-width="1">1000</text>
+        </svg>
+      </div>
+    </header>
+
+    <!-- ZONA CENTRAL (HERO) -->
+    <section class="hero-zone" aria-live="polite">
+      <div class="core-glow" aria-hidden="true"></div>
+
+      <!-- MODO: FALTAM X DIAS (Bebas Neue fiel ao cartaz 1000705304.png) -->
+      <div class="view-dias active" id="viewDias">
+        <div class="dias-composition">
+          <span class="dias-side-word metal-silver" id="diasLeftWord">FALTAM</span>
+          <span class="dias-hero-number metal-silver two-digits" id="diasHeroNumber">19</span>
+          <span class="dias-side-word metal-silver" id="diasRightWord">DIAS</span>
+        </div>
+        <div class="dias-detail-bar" id="diasDetailBar">18d 16h 10m 28s restantes</div>
+      </div>
+
+      <!-- MODO: CRONÔMETRO (Montserrat Black 900) -->
+      <div class="view-cronometro" id="viewCronometro">
+        <div class="crono-kicker" id="cronoKicker">FALTAM 19 DIAS</div>
+        <div class="crono-grid">
+          <div class="crono-block">
+            <span class="crono-value metal-silver" id="cDays">18</span>
+            <span class="crono-label">DIAS</span>
+          </div>
+          <div class="crono-sep" aria-hidden="true"></div>
+          <div class="crono-block">
+            <span class="crono-value metal-silver" id="cHours">16</span>
+            <span class="crono-label">HORAS</span>
+          </div>
+          <div class="crono-sep" aria-hidden="true"></div>
+          <div class="crono-block">
+            <span class="crono-value metal-silver" id="cMinutes">10</span>
+            <span class="crono-label">MINUTOS</span>
+          </div>
+          <div class="crono-sep" aria-hidden="true"></div>
+          <div class="crono-block">
+            <span class="crono-value metal-silver" id="cSeconds">28</span>
+            <span class="crono-label">SEGUNDOS</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ZONA INFERIOR: Rodapé Oficial -->
+    <footer class="footer-official" id="footerOfficial">
+      <div class="footer-line-1" id="footerLine1">SÁBADO ÀS 16H</div>
+      <div class="footer-line-2" id="footerLine2">AV. CELSO GARCIA, 499 - BRÁS</div>
+    </footer>
+  </main>
+
+  <!-- Seletor em Pílula Flutuante -->
+  <nav class="mode-pill" aria-label="Modos de exibição">
+    <button class="pill-btn active" data-mode="dias" title="Atalho: 2">Faltam X Dias</button>
+    <button class="pill-btn" data-mode="cronometro" title="Atalho: 1">Cronômetro</button>
+    <button class="pill-btn" data-mode="obs" title="Atalho: 3">Telão / OBS</button>
+    <button class="pill-btn" data-mode="exportar">Exportar PNG</button>
+  </nav>
+
+  <!-- Backdrop dos Drawers -->
+  <div class="drawer-backdrop open" id="drawerBackdrop"></div>
+
+  <!-- 1. CENTRAL IDENTIDADE OFICIAL -->
+  <aside class="drawer open" id="drawerIdentity" aria-label="Identidade Oficial">
+    <div class="drawer-header">
+      <span class="drawer-title">Identidade Oficial</span>
+      <button class="action-btn icon-only" data-close-drawer="">×</button>
+    </div>
+    <div class="drawer-body">
+      <p class="helper-note">Carregue seus arquivos oficiais para exibição pixel-a-pixel. Tudo fica salvo neste navegador (<strong>IndexedDB</strong>) e você pode baixar um único <code>index.html</code> já com a arte embutida.</p>
+
+      <input type="file" id="logoFileInput" class="hidden-input" accept="image/png,image/jpeg,image/webp">
+      <input type="file" id="bgFileInput" class="hidden-input" accept="image/jpeg,image/png,image/webp">
+      <input type="file" id="videoFileInput" class="hidden-input" accept="video/mp4,video/webm">
+
+      <span class="drawer-section">a) Logo Oficial (PNG ou 1000704471.jpg)</span>
+      <div class="grid-2">
+        <button class="btn btn-gold" id="uploadLogoBtn" type="button">Enviar Logo</button>
+        <button class="btn btn-ghost" id="clearLogoBtn" type="button">Usar Prévia</button>
+      </div>
+
+      <div id="cropControlsBox" style="display:none; flex-direction:column; gap:0.65rem; padding:0.75rem; border-radius:10px; background:rgba(2,8,18,0.65); border:1px solid var(--glass-border);">
+        <span class="helper-note" style="color:var(--gold-light);"><strong>Modo Recorte Suave ativo</strong> (ideal para JPG completo)</span>
+        <div class="field">
+          <label>Zoom <span id="lblCropZoom">2.10x</span></label>
+          <input type="range" class="range" id="cropZoom" min="1" max="4" step="0.05" value="2.1">
+        </div>
+        <div class="field">
+          <label>Posição X <span id="lblCropX">0%</span></label>
+          <input type="range" class="range" id="cropX" min="-50" max="50" step="1" value="0">
+        </div>
+        <div class="field">
+          <label>Posição Y <span id="lblCropY">0%</span></label>
+          <input type="range" class="range" id="cropY" min="-50" max="50" step="1" value="0">
+        </div>
+        <div class="field">
+          <label>Modo de Mesclagem</label>
+          <select class="select" id="cropBlend">
+            <option value="normal">Normal</option>
+            <option value="screen">Clarear (Screen)</option>
+            <option value="lighten">Mais Claro (Lighten)</option>
+          </select>
+        </div>
+        <button class="btn" id="useLogoAsBgBtn" type="button">Usar esta mesma arte como Fundo</button>
+      </div>
+
+      <div class="divider"></div>
+      <span class="drawer-section">b) Fundo Oficial (1000704471.jpg / 1000705304.png)</span>
+      <div class="grid-2">
+        <button class="btn" id="uploadBgBtn" type="button">Enviar Fundo</button>
+        <button class="btn btn-ghost" id="clearBgBtn" type="button">Fundo Padrão</button>
+      </div>
+
+      <div class="field">
+        <label>Desfoque — Faltam X Dias <span id="lblBlurDias">7px</span></label>
+        <input type="range" class="range" id="blurDias" min="0" max="20" step="1" value="7">
+      </div>
+      <div class="field">
+        <label>Escurecimento — Faltam X Dias <span id="lblDimDias">42%</span></label>
+        <input type="range" class="range" id="dimDias" min="0" max="0.85" step="0.02" value="0.42">
+      </div>
+      <div class="field">
+        <label>Desfoque — Cronômetro <span id="lblBlurCrono">0px</span></label>
+        <input type="range" class="range" id="blurCrono" min="0" max="20" step="1" value="0">
+      </div>
+      <div class="field">
+        <label>Escurecimento — Cronômetro <span id="lblDimCrono">38%</span></label>
+        <input type="range" class="range" id="dimCrono" min="0" max="0.85" step="0.02" value="0.38">
+      </div>
+
+      <div class="divider"></div>
+      <span class="drawer-section">c) Vídeo em Loop (.mp4 / .webm)</span>
+      <div class="grid-2">
+        <button class="btn" id="uploadVideoBtn" type="button">Enviar Vídeo</button>
+        <button class="btn btn-ghost" id="clearVideoBtn" type="button">Remover Vídeo</button>
+      </div>
+
+      <div class="divider"></div>
+      <span class="drawer-section">Publicação em 1 Link (100% Autocontido)</span>
+      <button class="btn btn-gold" id="downloadEmbeddedHtmlBtn" type="button">Baixar index.html com Arte Oficial Embutida</button>
+      <p class="helper-note">O arquivo baixado já vem com suas imagens embutidas em Base64 dentro do código — basta subir no Netlify Drop, Vercel ou GitHub Pages sem arquivos extras.</p>
+    </div>
+  </aside>
+
+  <!-- 2. CONFIGURAÇÕES & SIMULADOR -->
+  <aside class="drawer" id="drawerSettings" aria-label="Configurações">
+    <div class="drawer-header">
+      <span class="drawer-title">Configurações</span>
+      <button class="action-btn icon-only" data-close-drawer="">×</button>
+    </div>
+    <div class="drawer-body">
+      <span class="drawer-section">Cálculo &amp; Simulador</span>
+      <div class="field">
+        <label>Regra do "Faltam X Dias"</label>
+        <select class="select" id="selectRule">
+          <option value="calendario">Dias de Calendário (Padrão Artes Sociais)</option>
+          <option value="24h">Dias Completos (blocos de 24h)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Simulador / Prévia de Dia <span id="lblSimDay">Tempo Real</span></label>
+        <input type="range" class="range" id="rangeSimDay" min="-1" max="30" step="1" value="-1">
+        <span class="helper-note">Arraste para -1 para Tempo Real, ou escolha de 0 (É HOJE) até 30 dias para testar artes.</span>
+      </div>
+      <div class="field">
+        <label>Data e Hora do Evento (Brasília UTC-3)</label>
+        <input type="datetime-local" class="input" id="inputEventDate">
+      </div>
+
+      <div class="divider"></div>
+      <span class="drawer-section">Visual</span>
+      <div class="toggle-row">
+        <span>Sub-linha de tempo no modo Dias</span>
+        <label class="switch"><input type="checkbox" id="toggleDiasDetail"><span class="slider"></span></label>
+      </div>
+      <div class="toggle-row">
+        <span>Mostrar "Faltam X dias" no Cronômetro</span>
+        <label class="switch"><input type="checkbox" id="toggleCronoKicker"><span class="slider"></span></label>
+      </div>
+      <div class="toggle-row">
+        <span>Exibir rodapé (Sábado às 16h / Endereço)</span>
+        <label class="switch"><input type="checkbox" id="toggleFooter" checked=""><span class="slider"></span></label>
+      </div>
+      <div class="toggle-row">
+        <span>Pausar animações / rotação dos anéis</span>
+        <label class="switch"><input type="checkbox" id="togglePauseMotion"><span class="slider"></span></label>
+      </div>
+
+      <div class="divider"></div>
+      <span class="drawer-section">Transmissão / OBS / vMix</span>
+      <div class="field">
+        <label>Fundo de Transmissão (Chroma)</label>
+        <select class="select" id="selectChroma">
+          <option value="none">Oficial com Anéis</option>
+          <option value="transparent">Transparente (Alpha)</option>
+          <option value="green">Verde Chroma (#00b140)</option>
+          <option value="blue">Azul Chroma (#0047bb)</option>
+        </select>
+      </div>
+      <p class="helper-note">Atalhos: <strong>1</strong> Cronômetro • <strong>2</strong> Faltam X Dias • <strong>3</strong> Telão/OBS • <strong>M</strong> Alternar • <strong>H</strong> Ocultar HUD • <strong>F</strong> Tela Cheia</p>
+    </div>
+  </aside>
+
+  <!-- 3. EXPORTAR ARTE PNG -->
+  <aside class="drawer" id="drawerExport" aria-label="Exportar Arte PNG">
+    <div class="drawer-header">
+      <span class="drawer-title">Exportar Arte PNG</span>
+      <button class="action-btn icon-only" data-close-drawer="">×</button>
+    </div>
+    <div class="drawer-body">
+      <div class="export-preview-box">
+        <canvas id="exportPreviewCanvas" width="540" height="675"></canvas>
+      </div>
+      <div class="field">
+        <label>Formato</label>
+        <select class="select" id="exportFormat">
+          <option value="feed45">Cartaz Feed 4:5 (1080 × 1350 — Oficial)</option>
+          <option value="story">Story / Reels 9:16 (1080 × 1920)</option>
+          <option value="telao">Telão / YouTube 16:9 (1920 × 1080)</option>
+          <option value="square">Quadrado 1:1 (1080 × 1080)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Estilo da Arte</label>
+        <select class="select" id="exportStyle">
+          <option value="dias">Faltam X Dias (Bebas Neue)</option>
+          <option value="cronometro">Cronômetro (Montserrat Black)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Dia da Arte <span id="lblExportDay">Hoje automático</span></label>
+        <input type="range" class="range" id="exportDayRange" min="-1" max="19" step="1" value="-1">
+      </div>
+      <div class="toggle-row">
+        <span>Fundo Transparente (PNG overlay)</span>
+        <label class="switch"><input type="checkbox" id="exportTransparent"><span class="slider"></span></label>
+      </div>
+      <button class="btn btn-gold" id="downloadPngBtn" type="button">Baixar PNG em Alta Resolução</button>
+    </div>
+  </aside>
+
+  <!-- 4. SOBRE O EVENTO -->
+  <aside class="drawer" id="drawerEvent" aria-label="Sobre o Evento">
+    <div class="drawer-header">
+      <span class="drawer-title">Sobre o Evento</span>
+      <button class="action-btn icon-only" data-close-drawer="">×</button>
+    </div>
+    <div class="drawer-body">
+      <div class="info-card">
+        <strong>Encontro Jovem FJU 1000</strong>
+        <span>📅 Sábado, 16 de janeiro de 2027 às 16h (BRT)</span>
+        <span>📍 Av. Celso Garcia, 499 - Brás, São Paulo - SP</span>
+      </div>
+      <a class="btn btn-gold" id="googleCalLink" target="_blank" rel="noopener" href="https://calendar.google.com/calendar/render?action=TEMPLATE&amp;text=Encontro%20Jovem%20FJU%201000&amp;dates=20270116T190000Z/20270116T210000Z&amp;location=Av.%20Celso%20Garcia%2C%20499%20-%20Br%C3%A1s%2C%20S%C3%A3o%20Paulo%20-%20SP&amp;details=Um%20s%C3%B3%20dia%20nos%20teus%20%C3%A1trios%20vale%20mais%20que%20mil!%20Contagem%20regressiva%20oficial.">Adicionar ao Google Agenda</a>
+      <button class="btn" id="downloadIcsBtn" type="button">Baixar Calendário (.ics)</button>
+      <a class="btn" href="https://www.google.com/maps/search/?api=1&amp;query=Av.+Celso+Garcia,+499+-+Br%C3%A1s,+S%C3%A3o+Paulo+-+SP" target="_blank" rel="noopener">Abrir no Google Maps</a>
+      <button class="btn" id="copyWhatsappBtn" type="button">Copiar Convite p/ WhatsApp</button>
+      <button class="btn btn-ghost" id="copyShareUrlBtn" type="button">Copiar Link com Este Modo</button>
+    </div>
+  </aside>
+
+  <div class="toast" id="toast">Prévia restaurada</div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const TIMEZONE = 'America/Sao_Paulo';
+      const EVENT_TITLE = 'Encontro Jovem FJU 1000';
+      const EVENT_ADDRESS = 'Av. Celso Garcia, 499 - Brás, São Paulo - SP';
+      const SCRIPT_PHRASE = 'um só dia nos teus átrios vale mais que mil';
+      const STORAGE_KEY = 'fju1000_v3_state';
+      const IDB_NAME = 'fju1000_v3_media';
+      const IDB_STORE = 'assets';
+
+      const DEFAULTS = {
+        targetISO: '2027-01-16T16:00:00-03:00',
+        mode: 'dias',           // 'dias' | 'cronometro' | 'obs'
+        obsSub: 'dias',         // 'dias' | 'cronometro'
+        rule: 'calendario',     // 'calendario' | '24h'
+        chroma: 'none',         // 'none' | 'transparent' | 'green' | 'blue'
+        simDay: -1,             // -1 = tempo real
+        showDiasDetail: false,
+        showCronoKicker: false,
+        showFooter: true,
+        pauseMotion: false,
+        bannerDismissed: false,
+        blurDias: 7,
+        dimDias: 0.42,
+        blurCrono: 0,
+        dimCrono: 0.38,
+        logoCrop: { enabled: false, zoom: 2.1, x: 0, y: 0, blend: 'normal' }
+      };
+
+      let state = { ...DEFAULTS, logoCrop: { ...DEFAULTS.logoCrop } };
+      let mediaState = { logoDataUrl: null, bgDataUrl: null, videoDataUrl: null };
+      let hudTimer = null;
+      let toastTimer = null;
+
+      // DOM helpers
+      const $ = (id) => document.getElementById(id);
+      const toastEl = $('toast');
+
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2600);
+      }
+
+      // ============================================================
+      // 1. PERSISTÊNCIA (localStorage + URL + IndexedDB)
+      // ============================================================
+      function loadState() {
+        try {
+          const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+          if (saved) {
+            state = { ...DEFAULTS, ...saved, logoCrop: { ...DEFAULTS.logoCrop, ...(saved.logoCrop || {}) } };
+          }
+        } catch (_) {}
+
+        const params = new URLSearchParams(window.location.search);
+        if (params.has('mode')) {
+          const m = params.get('mode').toLowerCase();
+          if (['dias', 'cronometro', 'obs', 'exportar'].includes(m)) {
+            if (m === 'exportar') setTimeout(() => openDrawer('drawerExport'), 200);
+            else state.mode = m;
+          }
+        }
+        if (params.has('chroma')) {
+          const c = params.get('chroma').toLowerCase();
+          if (['none', 'green', 'blue', 'transparent'].includes(c)) state.chroma = c;
+        }
+        if (params.get('clean') === '1') document.body.classList.add('hud-hidden');
+        if (params.has('logo')) mediaState.logoDataUrl = params.get('logo');
+        if (params.has('bg')) mediaState.bgDataUrl = params.get('bg');
+        if (params.has('video')) mediaState.videoDataUrl = params.get('video');
+      }
+
+      function saveState() {
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (_) {}
+      }
+
+      function openIDB() {
+        return new Promise((resolve, reject) => {
+          const req = indexedDB.open(IDB_NAME, 1);
+          req.onupgradeneeded = (e) => {
+            const db = e.target.result;
+            if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+      }
+
+      async function idbSet(key, val) {
+        try {
+          const db = await openIDB();
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          tx.objectStore(IDB_STORE).put(val, key);
+        } catch (_) {}
+      }
+
+      async function idbGet(key) {
+        try {
+          const db = await openIDB();
+          return await new Promise((resolve) => {
+            const tx = db.transaction(IDB_STORE, 'readonly');
+            const req = tx.objectStore(IDB_STORE).get(key);
+            req.onsuccess = () => resolve(req.result || null);
+            req.onerror = () => resolve(null);
+          });
+        } catch (_) {
+          return null;
+        }
+      }
+
+      async function idbDel(key) {
+        try {
+          const db = await openIDB();
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          tx.objectStore(IDB_STORE).delete(key);
+        } catch (_) {}
+      }
+
+      function fileToDataUrl(file) {
+        return new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
+      }
+
+      // ============================================================
+      // 2. AUTO-DETECÇÃO SILENCIOSA DE ARQUIVOS LOCAIS & EMBUTIDOS
+      // ============================================================
+      function probeImage(src) {
+        return new Promise((resolve) => {
+          const img = new Image();
+          img.onload = () => resolve(src);
+          img.onerror = () => resolve(null);
+          img.src = src;
+        });
+      }
+
+      async function initMedia() {
+        const emb = window.__EMBEDDED_ASSETS__ || {};
+        if (emb.logoDataUrl && !mediaState.logoDataUrl) mediaState.logoDataUrl = emb.logoDataUrl;
+        if (emb.logoCrop) state.logoCrop = { ...state.logoCrop, ...emb.logoCrop };
+        if (emb.bgDataUrl && !mediaState.bgDataUrl) mediaState.bgDataUrl = emb.bgDataUrl;
+        if (emb.videoDataUrl && !mediaState.videoDataUrl) mediaState.videoDataUrl = emb.videoDataUrl;
+
+        // Carrega do IndexedDB se ainda não definido
+        if (!mediaState.logoDataUrl) mediaState.logoDataUrl = await idbGet('logoDataUrl');
+        if (!mediaState.bgDataUrl) mediaState.bgDataUrl = await idbGet('bgDataUrl');
+        if (!mediaState.videoDataUrl) mediaState.videoDataUrl = await idbGet('videoDataUrl');
+
+        // Auto-detecção silenciosa na mesma pasta
+        if (!mediaState.logoDataUrl) {
+          for (const p of ['./logo-oficial.png', './logo-1000.png', './logo.png']) {
+            const ok = await probeImage(p);
+            if (ok) { mediaState.logoDataUrl = ok; break; }
+          }
+        }
+        if (!mediaState.bgDataUrl) {
+          for (const p of ['./1000704471.jpg', './1000704471_2.jpg', './fundo-oficial.jpg', './arte-oficial.jpg']) {
+            const ok = await probeImage(p);
+            if (ok) { mediaState.bgDataUrl = ok; break; }
+          }
+        }
+
+        applyMediaToDOM();
+      }
+
+      function applyMediaToDOM() {
+        const logoImg = $('officialLogoImg');
+        const cropWrap = $('logoCropWrap');
+        const cropImg = $('officialLogoCropImg');
+        const fallbackSvg = $('fallbackLogoSvg');
+        const bgImg = $('officialBgImg');
+        const videoBg = $('officialVideoBg');
+        const cropBox = $('cropControlsBox');
+
+        if (mediaState.logoDataUrl) {
+          fallbackSvg.classList.add('hidden');
+          if (state.logoCrop.enabled) {
+            logoImg.classList.remove('active');
+            cropWrap.classList.add('active');
+            cropImg.src = mediaState.logoDataUrl;
+            cropImg.style.transform = `translate(${state.logoCrop.x}%, ${state.logoCrop.y}%) scale(${state.logoCrop.zoom})`;
+            cropWrap.style.mixBlendMode = state.logoCrop.blend;
+            cropBox.style.display = 'flex';
+          } else {
+            cropWrap.classList.remove('active');
+            logoImg.src = mediaState.logoDataUrl;
+            logoImg.classList.add('active');
+            cropBox.style.display = 'none';
+          }
+        } else {
+          logoImg.classList.remove('active');
+          cropWrap.classList.remove('active');
+          fallbackSvg.classList.remove('hidden');
+          cropBox.style.display = 'none';
+        }
+
+        if (mediaState.bgDataUrl) {
+          bgImg.src = mediaState.bgDataUrl;
+          bgImg.classList.add('active');
+        } else {
+          bgImg.classList.remove('active');
+          bgImg.removeAttribute('src');
+        }
+
+        if (mediaState.videoDataUrl) {
+          videoBg.src = mediaState.videoDataUrl;
+          videoBg.classList.add('active');
+          videoBg.play().catch(() => {});
+        } else {
+          videoBg.pause();
+          videoBg.classList.remove('active');
+          videoBg.removeAttribute('src');
+        }
+
+        const hasOfficial = Boolean(mediaState.logoDataUrl || mediaState.bgDataUrl || mediaState.videoDataUrl);
+        $('previewBanner').classList.toggle('hidden', hasOfficial || state.bannerDismissed);
+
+        // Sincroniza sliders
+        $('cropZoom').value = state.logoCrop.zoom;
+        $('cropX').value = state.logoCrop.x;
+        $('cropY').value = state.logoCrop.y;
+        $('cropBlend').value = state.logoCrop.blend;
+        $('lblCropZoom').textContent = `${Number(state.logoCrop.zoom).toFixed(2)}x`;
+        $('lblCropX').textContent = `${state.logoCrop.x}%`;
+        $('lblCropY').textContent = `${state.logoCrop.y}%`;
+        updateExportPreview();
+      }
+
+      // ============================================================
+      // 3. ANÉIS SVG E CANVAS PROCEDURAL DE FUNDO
+      // ============================================================
+      function buildRingsSVG() {
+        const g = $('clockTicks');
+        const NS = 'http://www.w3.org/2000/svg';
+        for (let i = 0; i < 72; i++) {
+          const rad = ((i * 5 - 90) * Math.PI) / 180;
+          const isMajor = i % 6 === 0;
+          const line = document.createElementNS(NS, 'line');
+          const r1 = isMajor ? 448 : 457;
+          const r2 = 466;
+          line.setAttribute('x1', (500 + r1 * Math.cos(rad)).toFixed(2));
+          line.setAttribute('y1', (500 + r1 * Math.sin(rad)).toFixed(2));
+          line.setAttribute('x2', (500 + r2 * Math.cos(rad)).toFixed(2));
+          line.setAttribute('y2', (500 + r2 * Math.sin(rad)).toFixed(2));
+          line.setAttribute('stroke', isMajor ? 'rgba(232,169,72,0.58)' : 'rgba(205,226,245,0.28)');
+          line.setAttribute('stroke-width', isMajor ? '2' : '0.9');
+          g.appendChild(line);
+        }
+        const rep = Array(5).fill(`${SCRIPT_PHRASE}   •   `).join('');
+        $('outerScriptText').textContent = rep;
+        $('innerScriptText').textContent = rep;
+      }
+
+      const bgCanvas = $('bgCanvas');
+      const bgCtx = bgCanvas.getContext('2d');
+      let cw = 0, ch = 0;
+      const bokeh = Array.from({ length: 44 }, () => ({
+        x: Math.random(), y: 0.56 + Math.random() * 0.42, r: 2 + Math.random() * 10,
+        gold: Math.random() > 0.65, a: 0.05 + Math.random() * 0.14
+      }));
+
+      function resizeBg() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        cw = window.innerWidth;
+        ch = window.innerHeight;
+        bgCanvas.width = Math.floor(cw * dpr);
+        bgCanvas.height = Math.floor(ch * dpr);
+        bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        drawProceduralBg();
+      }
+
+      function drawProceduralBg() {
+        if (!cw || !ch) return;
+        const cx = cw * 0.5, cy = ch * 0.46, m = Math.max(cw, ch);
+        const grad = bgCtx.createLinearGradient(0, 0, 0, ch);
+        grad.addColorStop(0, '#040b18');
+        grad.addColorStop(0.5, '#071c30');
+        grad.addColorStop(1, '#040b18');
+        bgCtx.fillStyle = grad;
+        bgCtx.fillRect(0, 0, cw, ch);
+
+        const royal = bgCtx.createRadialGradient(cx, cy, m * 0.04, cx, cy, m * 0.56);
+        royal.addColorStop(0, 'rgba(19, 88, 122, 0.46)');
+        royal.addColorStop(0.5, 'rgba(14, 67, 99, 0.25)');
+        royal.addColorStop(1, 'rgba(4, 11, 24, 0)');
+        bgCtx.fillStyle = royal;
+        bgCtx.fillRect(0, 0, cw, ch);
+
+        // Corredor central desfocado do auditório
+        bgCtx.save();
+        bgCtx.beginPath();
+        bgCtx.moveTo(cx - cw * 0.024, cy + ch * 0.04);
+        bgCtx.lineTo(cx + cw * 0.024, cy + ch * 0.04);
+        bgCtx.lineTo(cx + cw * 0.14, ch);
+        bgCtx.lineTo(cx - cw * 0.14, ch);
+        bgCtx.closePath();
+        const aisle = bgCtx.createLinearGradient(0, cy, 0, ch);
+        aisle.addColorStop(0, 'rgba(245, 176, 65, 0.22)');
+        aisle.addColorStop(0.5, 'rgba(205, 226, 245, 0.06)');
+        aisle.addColorStop(1, 'rgba(4, 11, 24, 0)');
+        bgCtx.fillStyle = aisle;
+        bgCtx.fill();
+        bgCtx.restore();
+
+        // Bokeh suave
+        bokeh.forEach((b) => {
+          const fade = Math.min(1, Math.abs(b.x - 0.5) * 2.4);
+          bgCtx.beginPath();
+          bgCtx.arc(b.x * cw, b.y * ch, b.r, 0, Math.PI * 2);
+          bgCtx.fillStyle = b.gold ? `rgba(255, 210, 117, ${b.a * fade})` : `rgba(205, 226, 245, ${b.a * fade})`;
+          bgCtx.fill();
+        });
+
+        // Núcleo dourado âmbar suave
+        const gold = bgCtx.createRadialGradient(cx, cy * 0.78, 8, cx, cy * 0.78, m * 0.28);
+        gold.addColorStop(0, 'rgba(255, 210, 117, 0.28)');
+        gold.addColorStop(0.45, 'rgba(245, 176, 65, 0.10)');
+        gold.addColorStop(1, 'rgba(245, 176, 65, 0)');
+        bgCtx.fillStyle = gold;
+        bgCtx.fillRect(0, 0, cw, ch);
+      }
+
+      // ============================================================
+      // 4. CÁLCULO PRECISO DA CONTAGEM (America/Sao_Paulo)
+      // ============================================================
+      function getPartsTZ(dateObj) {
+        const fmt = new Intl.DateTimeFormat('en-CA', {
+          timeZone: TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit',
+          hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
+        });
+        const m = {};
+        fmt.formatToParts(dateObj).forEach((p) => { if (p.type !== 'literal') m[p.type] = parseInt(p.value, 10); });
+        return { year: m.year, month: m.month, day: m.day, hour: m.hour === 24 ? 0 : m.hour, minute: m.minute, second: m.second };
+      }
+
+      function computeTime(overrideDays) {
+        const target = new Date(state.targetISO);
+        const now = new Date();
+        const diffMs = target.getTime() - now.getTime();
+        const np = getPartsTZ(now);
+        const tp = getPartsTZ(target);
+        const calendarDays = Math.round((Date.UTC(tp.year, tp.month - 1, tp.day) - Date.UTC(np.year, np.month - 1, np.day)) / 86400000);
+        const totalSec = Math.max(0, Math.floor(diffMs / 1000));
+        const exactDays = Math.floor(totalSec / 86400);
+        const hours = Math.floor((totalSec % 86400) / 3600);
+        const minutes = Math.floor((totalSec % 3600) / 60);
+        const seconds = totalSec % 60;
+
+        let displayDays = (typeof overrideDays === 'number' && overrideDays >= 0)
+          ? overrideDays
+          : (state.rule === 'calendario' ? calendarDays : exactDays);
+
+        let left = 'FALTAM', center = String(Math.max(0, displayDays)), right = 'DIAS';
+        let isWordMode = false;
+
+        if (typeof overrideDays === 'number' && overrideDays >= 0) {
+          if (overrideDays === 1) { left = 'FALTA'; center = '1'; right = 'DIA'; }
+          else if (overrideDays === 0) { left = 'É'; center = 'HOJE'; right = 'ÀS 16H'; isWordMode = true; }
+        } else if (diffMs <= -21600000) {
+          left = ''; center = 'OBRIGADO!'; right = ''; isWordMode = true;
+        } else if (diffMs <= 0) {
+          left = 'COMEÇOU'; center = 'AGORA'; right = 'AO VIVO'; isWordMode = true;
+        } else if (displayDays === 0) {
+          left = 'É'; center = 'HOJE'; right = 'ÀS 16H'; isWordMode = true;
+        } else if (displayDays === 1) {
+          left = 'FALTA'; center = '1'; right = 'DIA';
+        }
+
+        return { left, center, right, isWordMode, exactDays, hours, minutes, seconds, calendarDays, diffMs };
+      }
+
+      const pad2 = (n) => String(n).padStart(2, '0');
+
+      function updateClockUI() {
+        const t = computeTime(state.simDay >= 0 ? state.simDay : undefined);
+
+        $('diasLeftWord').textContent = t.left;
+        $('diasHeroNumber').textContent = t.center;
+        $('diasRightWord').textContent = t.right;
+        $('diasLeftWord').style.display = t.left ? '' : 'none';
+        $('diasRightWord').style.display = t.right ? '' : 'none';
+
+        const numEl = $('diasHeroNumber');
+        numEl.classList.toggle('word-mode', t.isWordMode);
+        numEl.classList.toggle('two-digits', !t.isWordMode && t.center.length >= 2);
+
+        $('diasDetailBar').textContent = `${t.exactDays}d ${pad2(t.hours)}h ${pad2(t.minutes)}m ${pad2(t.seconds)}s restantes`;
+        $('cronoKicker').textContent = t.isWordMode ? `${t.left} ${t.center}`.trim() : `${t.left} ${t.center} ${t.right}`;
+
+        $('cDays').textContent = pad2(state.simDay >= 0 ? state.simDay : t.exactDays);
+        $('cHours').textContent = pad2(t.hours);
+        $('cMinutes').textContent = pad2(t.minutes);
+        $('cSeconds').textContent = pad2(t.seconds);
+      }
+
+      function applyUIState() {
+        const root = document.documentElement.style;
+        root.setProperty('--bg-blur-dias', `${state.blurDias}px`);
+        root.setProperty('--bg-dim-dias', String(state.dimDias));
+        root.setProperty('--bg-blur-crono', `${state.blurCrono}px`);
+        root.setProperty('--bg-dim-crono', String(state.dimCrono));
+
+        document.body.className = '';
+        document.body.classList.add(`mode-${state.mode}`, `obs-sub-${state.obsSub}`);
+        if (state.chroma !== 'none') document.body.classList.add(`chroma-${state.chroma}`);
+        if (state.pauseMotion) document.body.classList.add('pause-motion');
+
+        const activeView = state.mode === 'obs' ? state.obsSub : state.mode;
+        $('viewDias').classList.toggle('active', activeView === 'dias');
+        $('viewCronometro').classList.toggle('active', activeView === 'cronometro');
+
+        $('diasDetailBar').classList.toggle('visible', state.showDiasDetail);
+        $('cronoKicker').classList.toggle('visible', state.showCronoKicker);
+        $('footerOfficial').classList.toggle('hidden', !state.showFooter);
+
+        document.querySelectorAll('.pill-btn').forEach((b) => {
+          b.classList.toggle('active', b.dataset.mode === state.mode);
+        });
+        document.querySelectorAll('[data-obs-sub]').forEach((b) => {
+          b.classList.toggle('active', b.dataset.obsSub === state.obsSub);
+        });
+        document.querySelectorAll('[data-chroma]').forEach((b) => {
+          b.classList.toggle('active', b.dataset.chroma === state.chroma);
+        });
+
+        // Inputs
+        $('selectRule').value = state.rule;
+        $('selectChroma').value = state.chroma;
+        $('rangeSimDay').value = state.simDay;
+        $('lblSimDay').textContent = state.simDay < 0 ? 'Tempo Real' : (state.simDay === 0 ? 'É HOJE' : `${state.simDay} dias`);
+        $('toggleDiasDetail').checked = state.showDiasDetail;
+        $('toggleCronoKicker').checked = state.showCronoKicker;
+        $('toggleFooter').checked = state.showFooter;
+        $('togglePauseMotion').checked = state.pauseMotion;
+        $('blurDias').value = state.blurDias;
+        $('lblBlurDias').textContent = `${state.blurDias}px`;
+        $('dimDias').value = state.dimDias;
+        $('lblDimDias').textContent = `${Math.round(state.dimDias * 100)}%`;
+        $('blurCrono').value = state.blurCrono;
+        $('lblBlurCrono').textContent = `${state.blurCrono}px`;
+        $('dimCrono').value = state.dimCrono;
+        $('lblDimCrono').textContent = `${Math.round(state.dimCrono * 100)}%`;
+
+        const tp = getPartsTZ(new Date(state.targetISO));
+        $('inputEventDate').value = `${tp.year}-${pad2(tp.month)}-${pad2(tp.day)}T${pad2(tp.hour)}:${pad2(tp.minute)}`;
+
+        updateClockUI();
+      }
+
+      // ============================================================
+      // 5. EXPORTAR ARTE PNG EM ALTA RESOLUÇÃO
+      // ============================================================
+      const EXPORT_SIZES = {
+        feed45: { w: 1080, h: 1350 },
+        story: { w: 1080, h: 1920 },
+        telao: { w: 1920, h: 1080 },
+        square: { w: 1080, h: 1080 }
+      };
+
+      async function renderExportCanvas(targetCanvas, scale = 1) {
+        await document.fonts.ready;
+        const fmt = $('exportFormat').value;
+        const style = $('exportStyle').value;
+        const transparent = $('exportTransparent').checked;
+        const dayOverride = parseInt($('exportDayRange').value, 10);
+        const { w: bw, h: bh } = EXPORT_SIZES[fmt] || EXPORT_SIZES.feed45;
+        const w = Math.round(bw * scale), h = Math.round(bh * scale);
+        targetCanvas.width = w;
+        targetCanvas.height = h;
+        const ctx = targetCanvas.getContext('2d');
+        ctx.clearRect(0, 0, w, h);
+
+        const cx = w / 2, cy = h / 2, minS = Math.min(w, h);
+        const t = computeTime(dayOverride >= 0 ? dayOverride : undefined);
+
+        if (!transparent) {
+          if (mediaState.bgDataUrl) {
+            const bgImg = await probeImageObj(mediaState.bgDataUrl);
+            if (bgImg) {
+              ctx.save();
+              ctx.filter = style === 'dias' ? `blur(${Math.round(state.blurDias * scale)}px)` : `blur(${Math.round(state.blurCrono * scale)}px)`;
+              const ir = bgImg.width / bgImg.height, cr = w / h;
+              let dw = w, dh = h, dx = 0, dy = 0;
+              if (ir > cr) { dw = h * ir; dx = (w - dw) / 2; }
+              else { dh = w / ir; dy = (h - dh) / 2; }
+              ctx.drawImage(bgImg, dx, dy, dw, dh);
+              ctx.restore();
+            }
+          } else {
+            const g = ctx.createLinearGradient(0, 0, 0, h);
+            g.addColorStop(0, '#040b18'); g.addColorStop(0.5, '#071c30'); g.addColorStop(1, '#040b18');
+            ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+            const r = ctx.createRadialGradient(cx, cy, minS * 0.05, cx, cy, minS * 0.65);
+            r.addColorStop(0, 'rgba(19, 88, 122, 0.5)'); r.addColorStop(1, 'rgba(4,11,24,0)');
+            ctx.fillStyle = r; ctx.fillRect(0, 0, w, h);
+          }
+          ctx.fillStyle = `rgba(4, 11, 24, ${style === 'dias' ? state.dimDias : state.dimCrono})`;
+          ctx.fillRect(0, 0, w, h);
+        }
+
+        // Anéis finos
+        ctx.save();
+        ctx.strokeStyle = 'rgba(205,226,245,0.34)'; ctx.lineWidth = 2 * scale;
+        ctx.beginPath(); ctx.arc(cx, cy, minS * 0.44, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = 'rgba(232,169,72,0.32)'; ctx.lineWidth = 1.5 * scale;
+        ctx.beginPath(); ctx.arc(cx, cy, minS * 0.36, 0, Math.PI * 2); ctx.stroke();
+        ctx.restore();
+
+        // Logo oficial ou fallback
+        if (mediaState.logoDataUrl) {
+          const lImg = await probeImageObj(mediaState.logoDataUrl);
+          if (lImg) {
+            const maxW = minS * 0.52, maxH = h * 0.16;
+            const sc = Math.min(maxW / lImg.width, maxH / lImg.height);
+            const lw = lImg.width * sc, lh = lImg.height * sc;
+            ctx.drawImage(lImg, cx - lw / 2, h * 0.12, lw, lh);
+          }
+        } else {
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = `800 ${Math.round(minS * 0.04)}px Montserrat, sans-serif`;
+          ctx.fillText('ENCONTRO JOVEM FJU', cx, h * 0.14);
+          const mg = ctx.createLinearGradient(0, h * 0.15, 0, h * 0.28);
+          mg.addColorStop(0, '#6b7178'); mg.addColorStop(0.28, '#ffffff'); mg.addColorStop(0.68, '#8e949c'); mg.addColorStop(1, '#c4c9d0');
+          ctx.fillStyle = mg;
+          ctx.font = `900 ${Math.round(minS * 0.16)}px Montserrat, sans-serif`;
+          ctx.fillText('1000', cx, h * 0.26);
+        }
+
+        // Centro
+        const silver = ctx.createLinearGradient(0, cy - minS * 0.2, 0, cy + minS * 0.2);
+        silver.addColorStop(0, '#6b7178'); silver.addColorStop(0.24, '#dce1e6');
+        silver.addColorStop(0.42, '#ffffff'); silver.addColorStop(0.62, '#8e949c');
+        silver.addColorStop(0.8, '#4e545c'); silver.addColorStop(1, '#c4c9d0');
+
+        ctx.save();
+        ctx.shadowColor = 'rgba(0,0,0,0.88)';
+        ctx.shadowBlur = 24 * scale;
+        ctx.shadowOffsetY = 10 * scale;
+        ctx.fillStyle = silver;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        if (style === 'dias') {
+          const heroSize = t.isWordMode ? minS * 0.20 : (t.center.length >= 2 ? minS * 0.42 : minS * 0.50);
+          const sideSize = minS * 0.095;
+          ctx.font = `400 ${Math.round(heroSize)}px "Bebas Neue", sans-serif`;
+          ctx.fillText(t.center, cx, cy + minS * 0.04);
+          ctx.font = `400 ${Math.round(sideSize)}px "Bebas Neue", sans-serif`;
+          if (t.left) ctx.fillText(t.left, cx - minS * 0.30, cy + minS * 0.04);
+          if (t.right) ctx.fillText(t.right, cx + minS * 0.30, cy + minS * 0.04);
+        } else {
+          ctx.font = `900 ${Math.round(minS * 0.11)}px Montserrat, sans-serif`;
+          const dVal = dayOverride >= 0 ? dayOverride : t.exactDays;
+          ctx.fillText(`${pad2(dVal)}d  ${pad2(t.hours)}h  ${pad2(t.minutes)}m`, cx, cy + minS * 0.02);
+        }
+        ctx.restore();
+
+        // Rodapé oficial
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = `900 ${Math.round(minS * 0.068)}px Montserrat, sans-serif`;
+        ctx.fillText('SÁBADO ÀS 16H', cx, h * 0.87);
+        ctx.font = `800 ${Math.round(minS * 0.030)}px Montserrat, sans-serif`;
+        ctx.fillText('AV. CELSO GARCIA, 499 - BRÁS', cx, h * 0.92);
+      }
+
+      function probeImageObj(src) {
+        return new Promise((resolve) => {
+          const img = new Image();
+          img.crossOrigin = 'anonymous';
+          img.onload = () => resolve(img);
+          img.onerror = () => resolve(null);
+          img.src = src;
+        });
+      }
+
+      function updateExportPreview() {
+        if (!$('drawerExport').classList.contains('open')) return;
+        renderExportCanvas($('exportPreviewCanvas'), 0.42);
+      }
+
+      // ============================================================
+      // 6. BAIXAR index.html COM ARTE OFICIAL EMBUTIDA
+      // ============================================================
+      function downloadEmbeddedHTML() {
+        const embeddedObj = {
+          logoDataUrl: mediaState.logoDataUrl && mediaState.logoDataUrl.startsWith('data:') ? mediaState.logoDataUrl : null,
+          logoCrop: state.logoCrop,
+          bgDataUrl: mediaState.bgDataUrl && mediaState.bgDataUrl.startsWith('data:') ? mediaState.bgDataUrl : null,
+          videoDataUrl: mediaState.videoDataUrl && mediaState.videoDataUrl.startsWith('data:') ? mediaState.videoDataUrl : null
+        };
+        const safeJson = JSON.stringify(embeddedObj).replace(/<\/script>/gi, '<\\/script>');
+        let html = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+        html = html.replace(
+          /window\.__EMBEDDED_ASSETS__\s*=\s*\{[\s\S]*?\};/,
+          `window.__EMBEDDED_ASSETS__ = ${safeJson};`
+        );
+        const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'index.html';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+        showToast('index.html autocontido baixado!');
+      }
+
+      // ============================================================
+      // 7. DRAWERS, EVENTOS E ATALHOS
+      // ============================================================
+      function openDrawer(id) {
+        document.querySelectorAll('.drawer').forEach((d) => d.classList.remove('open'));
+        $(id).classList.add('open');
+        $('drawerBackdrop').classList.add('open');
+        document.body.classList.remove('hud-hidden');
+        if (id === 'drawerExport') updateExportPreview();
+      }
+      function closeDrawers() {
+        document.querySelectorAll('.drawer').forEach((d) => d.classList.remove('open'));
+        $('drawerBackdrop').classList.remove('open');
+      }
+
+      function setMode(m) {
+        if (m === 'exportar') { openDrawer('drawerExport'); return; }
+        state.mode = m;
+        saveState();
+        applyUIState();
+      }
+
+      function resetHudTimer() {
+        clearTimeout(hudTimer);
+        if (!document.querySelector('.drawer.open')) {
+          document.body.classList.remove('hud-hidden');
+          if (state.mode === 'obs') {
+            hudTimer = setTimeout(() => {
+              if (!document.querySelector('.drawer.open') && state.mode === 'obs') {
+                document.body.classList.add('hud-hidden');
+              }
+            }, 4000);
+          }
+        }
+      }
+
+      // Eventos de UI
+      window.addEventListener('resize', resizeBg);
+      ['mousemove', 'touchstart', 'pointerdown'].forEach((ev) => window.addEventListener(ev, resetHudTimer, { passive: true }));
+
+      document.querySelectorAll('.pill-btn').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
+      document.querySelectorAll('[data-close-drawer]').forEach((b) => b.addEventListener('click', closeDrawers));
+      $('drawerBackdrop').addEventListener('click', closeDrawers);
+
+      $('openIdentityBtn').addEventListener('click', () => openDrawer('drawerIdentity'));
+      $('openSettingsBtn').addEventListener('click', () => openDrawer('drawerSettings'));
+      $('openEventBtn').addEventListener('click', () => openDrawer('drawerEvent'));
+      $('previewBanner').addEventListener('click', (e) => {
+        if (e.target.id === 'dismissBannerBtn') return;
+        openDrawer('drawerIdentity');
+      });
+      $('dismissBannerBtn').addEventListener('click', (e) => {
+        e.stopPropagation();
+        state.bannerDismissed = true;
+        saveState();
+        $('previewBanner').classList.add('hidden');
+      });
+      $('fullscreenBtn').addEventListener('click', () => {
+        if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+        else document.exitFullscreen().catch(() => {});
+      });
+
+      // OBS bar
+      document.querySelectorAll('[data-obs-sub]').forEach((b) => {
+        b.addEventListener('click', () => { state.obsSub = b.dataset.obsSub; saveState(); applyUIState(); });
+      });
+      document.querySelectorAll('[data-chroma]').forEach((b) => {
+        b.addEventListener('click', () => { state.chroma = b.dataset.chroma; saveState(); applyUIState(); });
+      });
+
+      // Uploads
+      $('uploadLogoBtn').addEventListener('click', () => $('logoFileInput').click());
+      $('uploadBgBtn').addEventListener('click', () => $('bgFileInput').click());
+      $('uploadVideoBtn').addEventListener('click', () => $('videoFileInput').click());
+
+      async function handleLogoFile(file) {
+        if (!file) return;
+        const dataUrl = await fileToDataUrl(file);
+        mediaState.logoDataUrl = dataUrl;
+        const isJpg = /jpe?g/i.test(file.type) || /\.jpe?g$/i.test(file.name);
+        state.logoCrop.enabled = isJpg;
+        await idbSet('logoDataUrl', dataUrl);
+        saveState();
+        applyMediaToDOM();
+        showToast(isJpg ? 'JPG carregado! Ajuste o recorte suave.' : 'Logo PNG oficial aplicada!');
+      }
+
+      async function handleBgFile(file) {
+        if (!file) return;
+        const dataUrl = await fileToDataUrl(file);
+        mediaState.bgDataUrl = dataUrl;
+        await idbSet('bgDataUrl', dataUrl);
+        applyMediaToDOM();
+        showToast('Fundo oficial salvo!');
+      }
+
+      async function handleVideoFile(file) {
+        if (!file) return;
+        const dataUrl = await fileToDataUrl(file);
+        mediaState.videoDataUrl = dataUrl;
+        await idbSet('videoDataUrl', dataUrl);
+        applyMediaToDOM();
+        showToast('Vídeo em loop salvo!');
+      }
+
+      $('logoFileInput').addEventListener('change', (e) => handleLogoFile(e.target.files[0]));
+      $('bgFileInput').addEventListener('change', (e) => handleBgFile(e.target.files[0]));
+      $('videoFileInput').addEventListener('change', (e) => handleVideoFile(e.target.files[0]));
+
+      $('clearLogoBtn').addEventListener('click', async () => {
+        mediaState.logoDataUrl = null; state.logoCrop.enabled = false;
+        await idbDel('logoDataUrl'); saveState(); applyMediaToDOM(); showToast('Prévia restaurada');
+      });
+      $('clearBgBtn').addEventListener('click', async () => {
+        mediaState.bgDataUrl = null; await idbDel('bgDataUrl'); applyMediaToDOM(); showToast('Fundo padrão restaurado');
+      });
+      $('clearVideoBtn').addEventListener('click', async () => {
+        mediaState.videoDataUrl = null; await idbDel('videoDataUrl'); applyMediaToDOM(); showToast('Vídeo removido');
+      });
+      $('useLogoAsBgBtn').addEventListener('click', async () => {
+        if (!mediaState.logoDataUrl) return;
+        mediaState.bgDataUrl = mediaState.logoDataUrl;
+        await idbSet('bgDataUrl', mediaState.bgDataUrl);
+        applyMediaToDOM();
+        showToast('Arte aplicada como fundo!');
+      });
+
+      // Crop sliders
+      ['cropZoom', 'cropX', 'cropY'].forEach((id) => {
+        $(id).addEventListener('input', () => {
+          state.logoCrop.zoom = parseFloat($('cropZoom').value);
+          state.logoCrop.x = parseInt($('cropX').value, 10);
+          state.logoCrop.y = parseInt($('cropY').value, 10);
+          saveState(); applyMediaToDOM();
+        });
+      });
+      $('cropBlend').addEventListener('change', () => {
+        state.logoCrop.blend = $('cropBlend').value; saveState(); applyMediaToDOM();
+      });
+
+      // Background sliders
+      $('blurDias').addEventListener('input', () => { state.blurDias = parseInt($('blurDias').value, 10); saveState(); applyUIState(); });
+      $('dimDias').addEventListener('input', () => { state.dimDias = parseFloat($('dimDias').value); saveState(); applyUIState(); });
+      $('blurCrono').addEventListener('input', () => { state.blurCrono = parseInt($('blurCrono').value, 10); saveState(); applyUIState(); });
+      $('dimCrono').addEventListener('input', () => { state.dimCrono = parseFloat($('dimCrono').value); saveState(); applyUIState(); });
+
+      // Exportar HTML autocontido
+      $('downloadEmbeddedHtmlBtn').addEventListener('click', downloadEmbeddedHTML);
+
+      // Configurações
+      $('selectRule').addEventListener('change', () => { state.rule = $('selectRule').value; saveState(); applyUIState(); });
+      $('rangeSimDay').addEventListener('input', () => { state.simDay = parseInt($('rangeSimDay').value, 10); saveState(); applyUIState(); });
+      $('inputEventDate').addEventListener('change', () => {
+        if (!$('inputEventDate').value) return;
+        state.targetISO = `${$('inputEventDate').value}:00-03:00`;
+        saveState(); applyUIState();
+      });
+      $('toggleDiasDetail').addEventListener('change', () => { state.showDiasDetail = $('toggleDiasDetail').checked; saveState(); applyUIState(); });
+      $('toggleCronoKicker').addEventListener('change', () => { state.showCronoKicker = $('toggleCronoKicker').checked; saveState(); applyUIState(); });
+      $('toggleFooter').addEventListener('change', () => { state.showFooter = $('toggleFooter').checked; saveState(); applyUIState(); });
+      $('togglePauseMotion').addEventListener('change', () => { state.pauseMotion = $('togglePauseMotion').checked; saveState(); applyUIState(); });
+      $('selectChroma').addEventListener('change', () => { state.chroma = $('selectChroma').value; saveState(); applyUIState(); });
+
+      // Exportar PNG
+      ['exportFormat', 'exportStyle', 'exportTransparent', 'exportDayRange'].forEach((id) => {
+        $(id).addEventListener('input', () => {
+          const v = parseInt($('exportDayRange').value, 10);
+          $('lblExportDay').textContent = v < 0 ? 'Hoje automático' : (v === 0 ? 'É HOJE' : `${v} dias`);
+          updateExportPreview();
+        });
+      });
+      $('downloadPngBtn').addEventListener('click', async () => {
+        const out = document.createElement('canvas');
+        await renderExportCanvas(out, 1);
+        const a = document.createElement('a');
+        a.download = `FJU1000-${$('exportStyle').value}-${$('exportFormat').value}.png`;
+        a.href = out.toDataURL('image/png');
+        a.click();
+        showToast('Arte PNG baixada em alta resolução!');
+      });
+
+      // Evento: Google Agenda, .ics, WhatsApp, Link
+      $('googleCalLink').href = `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(EVENT_TITLE)}&dates=20270116T190000Z/20270116T210000Z&location=${encodeURIComponent(EVENT_ADDRESS)}&details=${encodeURIComponent('Um só dia nos teus átrios vale mais que mil! Contagem regressiva oficial.')}`;
+
+      $('downloadIcsBtn').addEventListener('click', () => {
+        const ics = [
+          'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//FJU1000//PT',
+          'BEGIN:VEVENT', 'UID:fju1000-20270116@oficial',
+          'DTSTART:20270116T190000Z', 'DTEND:20270116T210000Z',
+          `SUMMARY:${EVENT_TITLE}`, `LOCATION:${EVENT_ADDRESS}`,
+          `DESCRIPTION:${SCRIPT_PHRASE}`, 'END:VEVENT', 'END:VCALENDAR'
+        ].join('\r\n');
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([ics], { type: 'text/calendar;charset=utf-8' }));
+        a.download = 'encontro-jovem-fju-1000.ics';
+        a.click();
+        showToast('Arquivo .ics baixado!');
+      });
+
+      function copyText(str, okMsg) {
+        const ta = document.createElement('textarea');
+        ta.value = str; ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta); ta.select();
+        try { document.execCommand('copy'); showToast(okMsg); } catch (_) {}
+        document.body.removeChild(ta);
+      }
+
+      $('copyWhatsappBtn').addEventListener('click', () => {
+        const t = computeTime();
+        const headline = t.isWordMode ? `${t.left} ${t.center}` : `${t.left} ${t.center} ${t.right}`;
+        copyText(`🔥 *${headline}* para o *${EVENT_TITLE}*!\n\n📅 Sábado, 16 de janeiro de 2027 às 16h\n📍 ${EVENT_ADDRESS}\n\n_"${SCRIPT_PHRASE}"_`, 'Convite copiado!');
+      });
+      $('copyShareUrlBtn').addEventListener('click', () => {
+        const u = new URL(window.location.href);
+        u.search = '';
+        u.searchParams.set('mode', state.mode);
+        if (state.chroma !== 'none') u.searchParams.set('chroma', state.chroma);
+        copyText(u.toString(), 'Link copiado!');
+      });
+
+      // Drag & Drop em toda a janela
+      window.addEventListener('dragover', (e) => { e.preventDefault(); $('dropOverlay').classList.add('active'); });
+      window.addEventListener('dragleave', (e) => { if (e.target === $('dropOverlay')) $('dropOverlay').classList.remove('active'); });
+      window.addEventListener('drop', (e) => {
+        e.preventDefault();
+        $('dropOverlay').classList.remove('active');
+        const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (!f) return;
+        if (f.type.startsWith('video/')) handleVideoFile(f);
+        else if (f.type.startsWith('image/')) handleLogoFile(f);
+      });
+
+      // Atalhos de teclado
+      window.addEventListener('keydown', (e) => {
+        if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
+        const k = e.key.toLowerCase();
+        if (k === '1') setMode('cronometro');
+        else if (k === '2') setMode('dias');
+        else if (k === '3') setMode('obs');
+        else if (k === 'm') setMode(state.mode === 'dias' ? 'cronometro' : 'dias');
+        else if (k === 'h') document.body.classList.toggle('hud-hidden');
+        else if (k === 'f') {
+          if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+          else document.exitFullscreen().catch(() => {});
+        } else if (k === 'escape') {
+          closeDrawers();
+          document.body.classList.remove('hud-hidden');
+        }
+      });
+
+      // Inicialização
+      buildRingsSVG();
+      loadState();
+      resizeBg();
+      applyUIState();
+      initMedia();
+      setInterval(updateClockUI, 1000);
+    })();
+  </script>
+
+</body></html>
